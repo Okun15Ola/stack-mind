@@ -130,10 +130,28 @@ export const UNAVAILABLE = {
   checkout:
     "Paystack returned no checkout log for this transaction. This is a gap in our data, not evidence that the buyer did or did not attempt payment.",
   card: "Paystack returned no card details for this transaction. This is a gap in our data, not evidence about the buyer either way.",
+  stripeCheckout:
+    "Stripe keeps no record of what the buyer did on its checkout page. This is a gap in our data, not evidence that the buyer did or did not attempt payment.",
+  stripeCard:
+    "Stripe returned no card details for this payment (a Checkout Session that expired carries none). This is a gap in our data, not evidence about the buyer either way.",
 } as const;
 
+type CheckoutLogFields = {
+  time_spent_seconds: number | null;
+  attempts: number | null;
+  errors: number | null;
+  mobile: boolean | null;
+  steps: { type: string | null; message: string | null; at_second: number | null }[];
+};
+
 export type ModelInput = {
+  // Set only for a non-Paystack stall, so a Paystack input is exactly what it
+  // was before Stripe existed. Picks the system prompt (systemPromptFor).
+  provider?: "stripe";
+  // Paystack's gateway_response. Always null for Stripe.
   gateway_response: string | null;
+  // Stripe's failure code (decline_code, else Stripe's error code). Stripe only.
+  decline_code?: string | null;
   amount_minor_units: number | null;
   currency: string | null;
   payment_channel: string | null;
@@ -146,14 +164,7 @@ export type ModelInput = {
   }>;
   // Paystack's checkout log is recorded by Paystack's checkout script in the
   // buyer's browser and relayed by Paystack: provider-relayed, not first-hand.
-  checkout: Section<{
-    provenance: "provider_relayed";
-    time_spent_seconds: number | null;
-    attempts: number | null;
-    errors: number | null;
-    mobile: boolean | null;
-    steps: { type: string | null; message: string | null; at_second: number | null }[];
-  }>;
+  checkout: Section<{ provenance: "provider_relayed" } & CheckoutLogFields>;
   // Opada's own record of what the buyer did on the merchant's site, joined
   // on the buyer ref the merchant attached to the transaction (issue #12).
   // Each event carries its source; `note` explains client-sourced events
@@ -164,7 +175,7 @@ export type ModelInput = {
 // The keys of ModelInput that are sections. Adding a section to ModelInput
 // adds it here, and src/lib/evidence.ts then fails to compile until the new
 // section has an evidence-gap code.
-export type SectionKey = { [K in keyof ModelInput]: ModelInput[K] extends { available: boolean } ? K : never }[keyof ModelInput];
+export type SectionKey = { [K in keyof ModelInput]-?: ModelInput[K] extends { available: boolean } ? K : never }[keyof ModelInput];
 
 export type StallForModel = {
   gateway_response: string | null;
@@ -181,7 +192,9 @@ export function buildModelInput(
   stall: StallForModel,
   gatewayResponse: string | null,
   trail: TrailSelection = { kind: "no_ref" },
+  provider: "paystack" | "stripe" = "paystack",
 ): ModelInput {
+  if (provider === "stripe") return buildStripeModelInput(stall, gatewayResponse, trail);
   const tx = transactionFromPayload(stall.payload);
   const auth = obj(tx.authorization);
   const log = obj(tx.log);
@@ -216,6 +229,30 @@ export function buildModelInput(
   };
 }
 
+// A Stripe stall: a Checkout Session or a PaymentIntent, stored as Stripe
+// returned it. Same allowlist discipline: only these fields, never the
+// payload as a whole. `failureCode` is Stripe's code, never free text.
+function buildStripeModelInput(stall: StallForModel, failureCode: string | null, trail: TrailSelection): ModelInput {
+  const p = obj(stall.payload) ?? {};
+  const err = obj(p.last_payment_error);
+  const pm = obj(err?.payment_method);
+  const c = obj(pm?.card);
+  const card = c ? { type: str(c.funding), brand: str(c.brand), bank: null, country_code: str(c.country) } : null;
+  return {
+    provider: "stripe",
+    gateway_response: null,
+    decline_code: str(failureCode),
+    amount_minor_units: num(stall.amount) ?? num(p.amount_total) ?? num(p.amount),
+    currency: str(stall.currency),
+    payment_channel: str(pm?.type),
+    // Subscription charges (PaymentIntents with an invoice) are never stalls.
+    is_subscription_renewal: false,
+    card: section(card, UNAVAILABLE.stripeCard),
+    checkout: section(null as CheckoutLogFields | null, UNAVAILABLE.stripeCheckout, { provenance: "provider_relayed" as const }),
+    behaviour_trail: behaviourTrailSection(trail),
+  };
+}
+
 // Identifiers the stall is known to carry. Used by the gate to catch leaks
 // that no pattern would, such as a customer's name, plus the stall's own
 // identifiers (its id, Paystack reference and transaction id).
@@ -228,6 +265,8 @@ export function knownIdentifiers(stall: {
   const customer = obj(tx.customer) ?? {};
   const auth = obj(tx.authorization) ?? {};
   const metadata = obj(tx.metadata) ?? {};
+  const stripeDetails = obj(tx.customer_details) ?? {};
+  const stripeBilling = obj(obj(obj(tx.last_payment_error)?.payment_method)?.billing_details) ?? {};
   const first = typeof customer.first_name === "string" ? customer.first_name.trim() : "";
   const last = typeof customer.last_name === "string" ? customer.last_name.trim() : "";
   const values = [
@@ -252,6 +291,18 @@ export function knownIdentifiers(stall: {
     metadata.name,
     metadata.email,
     metadata.phone,
+    // Stripe: the Checkout Session / PaymentIntent's own identifiers.
+    tx.customer_email,
+    tx.receipt_email,
+    tx.client_reference_id,
+    typeof tx.customer === "string" ? tx.customer : null,
+    stripeDetails.email,
+    stripeDetails.name,
+    stripeDetails.phone,
+    stripeBilling.email,
+    stripeBilling.name,
+    stripeBilling.phone,
+    metadata.userId,
   ];
   return [
     ...new Set(
