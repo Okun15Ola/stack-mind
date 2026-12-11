@@ -12,12 +12,14 @@
 // writes only to our own stalls table; repeat runs never duplicate a stall.
 // Output carries references and statuses only, never customer data.
 
+import { paystackMerchantId } from "@/lib/merchant";
 import { paystackKeyFor } from "@/lib/paystack";
 import { ingestOne, pollPaystack } from "@/lib/poller";
 
 async function main(): Promise<number> {
   // Refuses to start on a disallowed key setup, before anything else runs.
   const secretKey = paystackKeyFor("poller");
+  const merchantId = paystackMerchantId();
   const args = process.argv.slice(2);
   if (args.length > 1) {
     console.error("usage: npm run poll [-- <paystack_reference>]");
@@ -25,7 +27,7 @@ async function main(): Promise<number> {
   }
 
   if (args.length === 0) {
-    const result = await pollPaystack(secretKey);
+    const result = await pollPaystack(secretKey, merchantId);
     console.log(JSON.stringify({ mode: "sweep", ...result }, null, 2));
     return 0;
   }
@@ -35,7 +37,7 @@ async function main(): Promise<number> {
     console.error("poll: that doesn't look like a Paystack reference");
     return 1;
   }
-  const result = await ingestOne(secretKey, reference);
+  const result = await ingestOne(secretKey, merchantId, reference);
   console.log(JSON.stringify({ mode: "reference", ...result }, null, 2));
   return result.outcome === "not_a_stall" ? 2 : 0;
 }

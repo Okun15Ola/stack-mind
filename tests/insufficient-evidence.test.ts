@@ -14,6 +14,7 @@ const NOW = new Date("2026-11-02T10:00:00Z");
 // Shaped like T169809891137085: abandoned, "not completed", no log, no card.
 const t1698: StallForDiagnosis = {
   id: "stall-t1698",
+  merchant_id: "okunola",
   status: "new",
   gateway_response: "The transaction was not completed",
   amount: 250000,
@@ -40,7 +41,6 @@ function memoryStore(rows: StallForDiagnosis[]) {
   const saved: DiagnosisRow[] = [];
   const store: DiagnosisStore = {
     loadBehaviourEvents: async () => [],
-    countMerchants: async () => 1,
     loadStall: async (id) => rows.find((r) => r.id === id)!,
     saveDiagnosis: async (row) => void saved.push(row),
     flagBlocked: async () => {},

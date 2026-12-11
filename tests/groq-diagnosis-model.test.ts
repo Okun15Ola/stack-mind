@@ -120,6 +120,7 @@ describe("Groq through diagnoseStall", () => {
   const NOW = new Date("2026-11-02T10:00:00Z");
   const stall: StallForDiagnosis = {
     id: "stall-groq",
+    merchant_id: "okunola",
     status: "new",
     gateway_response: "The transaction was not completed",
     amount: 250000,
@@ -135,7 +136,6 @@ describe("Groq through diagnoseStall", () => {
     const flags: { stallId: string; reason: string }[] = [];
     const s: DiagnosisStore = {
       loadBehaviourEvents: async () => [],
-    countMerchants: async () => 1,
       loadStall: async (id) => ({ ...stall, id }),
       saveDiagnosis: async (row) => void saved.push(row),
       flagBlocked: async (stallId, reason) => void flags.push({ stallId, reason }),

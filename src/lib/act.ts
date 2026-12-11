@@ -22,6 +22,13 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 //      live action without the sign-off whatever the env says.
 //
 // Logs carry stall ids, references and outcome codes only. Never an address.
+//
+// Per merchant: each merchant_profile row is one merchant's Mandate. Rules,
+// candidate stalls, the contact cap and actions are all filtered by that
+// merchant's id in the query, and the stall's merchant is checked again in
+// code. One merchant's rules never act on another merchant's buyers.
+// Opt-outs (contact_suppressions) are global on purpose: an opt-out is
+// honoured across every merchant.
 
 // A buyer gets at least this long to finish on their own before Kemi writes,
 // and nothing older than the max is chased (Paystack abandons at ~24h).
@@ -31,6 +38,7 @@ export const MAX_STALLS_PER_RUN = 10;
 
 export type ActStall = {
   id: string;
+  merchant_id: string;
   paystack_reference: string;
   status: string;
   amount: number | null;
@@ -56,13 +64,16 @@ export type ActionPatch = {
 };
 
 export interface ActStore {
-  loadProfile(): Promise<MerchantProfile | null>;
-  loadRules(): Promise<MandateRule[]>;
-  candidateStalls(prefix: string, from: Date, to: Date, limit: number): Promise<ActStall[]>;
+  // Every merchant's profile (one row per merchant).
+  loadProfiles(): Promise<MerchantProfile[]>;
+  loadRules(merchantId: string): Promise<MandateRule[]>;
+  candidateStalls(merchantId: string, prefix: string, from: Date, to: Date, limit: number): Promise<ActStall[]>;
   loadDiagnosis(stallId: string): Promise<DiagnosisForMandate | null>;
+  // Global: an opt-out is honoured across every merchant.
   isSuppressed(hash: string): Promise<boolean>;
-  // Actions for this buyer since `since` in this mode, not cancelled or failed.
-  recentContacts(hash: string, since: Date, mode: "dry_run" | "live"): Promise<number>;
+  // This merchant's actions for this buyer since `since` in this mode, not
+  // cancelled or failed.
+  recentContacts(merchantId: string, hash: string, since: Date, mode: "dry_run" | "live"): Promise<number>;
   hasAction(stallId: string, remedy: RemedyType): Promise<boolean>;
   insertAction(row: ActionInsert): Promise<string>;
   actionStatus(id: string): Promise<string>;
@@ -84,9 +95,18 @@ export type StallOutcome =
   | "record_failed"
   | NoActionReason;
 
+export type MerchantRun = "ran" | "quiet_hours";
+
 export type ActResult =
   | { ran: false; why: "disabled" | "no_profile" | "quiet_hours" }
-  | { ran: true; mode: "dry_run" | "live"; checked: number; outcomes: Record<string, StallOutcome> };
+  | {
+      ran: true;
+      mode: "dry_run" | "live";
+      checked: number;
+      outcomes: Record<string, StallOutcome>;
+      // What happened per merchant this run.
+      merchants: Record<string, MerchantRun>;
+    };
 
 export type ActDeps = {
   store?: ActStore;
@@ -118,38 +138,51 @@ export async function runAct(secretKey: string, deps: ActDeps = {}): Promise<Act
   // Kill switch. Unset is off.
   if (env.OPADA_ACT_ENABLED !== "true") return { ran: false, why: "disabled" };
 
-  const profile = await store.loadProfile();
-  if (!profile) return { ran: false, why: "no_profile" };
+  const profiles = await store.loadProfiles();
+  if (profiles.length === 0) return { ran: false, why: "no_profile" };
 
   const start = now();
-  if (!withinSendingHours(start, profile)) return { ran: false, why: "quiet_hours" };
-
   const envLive = envAllowsLive(env);
-  const rules = validRules(await store.loadRules());
-  const stalls = await store.candidateStalls(
-    profile.reference_prefix,
-    new Date(start.getTime() - MAX_STALL_AGE_MS),
-    new Date(start.getTime() - MIN_STALL_AGE_MS),
-    MAX_STALLS_PER_RUN,
-  );
-
   const outcomes: Record<string, StallOutcome> = {};
-  for (const stall of stalls) {
-    let outcome: StallOutcome;
-    try {
-      outcome = await actOnStall(stall);
-    } catch (err) {
-      log(`[act] stall ${stall.id}: stopped (${err instanceof Error ? err.message : "unknown error"})`);
-      outcome = "record_failed";
-    }
-    outcomes[stall.paystack_reference] = outcome;
-    log(`[act] ${stall.paystack_reference}: ${outcome}`);
-  }
-  return { ran: true, mode: envLive ? "live" : "dry_run", checked: stalls.length, outcomes };
+  const merchants: Record<string, MerchantRun> = {};
+  let checked = 0;
 
-  async function actOnStall(stall: ActStall): Promise<StallOutcome> {
-    // The query filters on the prefix too; this is the second lock.
-    if (!stall.paystack_reference.startsWith(profile!.reference_prefix)) return "out_of_scope";
+  for (const profile of profiles) {
+    if (!withinSendingHours(start, profile)) {
+      merchants[profile.merchant_id] = "quiet_hours";
+      continue;
+    }
+    merchants[profile.merchant_id] = "ran";
+    const rules = validRules(await store.loadRules(profile.merchant_id));
+    const stalls = await store.candidateStalls(
+      profile.merchant_id,
+      profile.reference_prefix,
+      new Date(start.getTime() - MAX_STALL_AGE_MS),
+      new Date(start.getTime() - MIN_STALL_AGE_MS),
+      MAX_STALLS_PER_RUN,
+    );
+    checked += stalls.length;
+
+    for (const stall of stalls) {
+      let outcome: StallOutcome;
+      try {
+        outcome = await actOnStall(profile, rules, stall);
+      } catch (err) {
+        log(`[act] stall ${stall.id}: stopped (${err instanceof Error ? err.message : "unknown error"})`);
+        outcome = "record_failed";
+      }
+      outcomes[stall.paystack_reference] = outcome;
+      log(`[act] ${stall.paystack_reference}: ${outcome}`);
+    }
+  }
+  if (Object.values(merchants).every((m) => m === "quiet_hours")) return { ran: false, why: "quiet_hours" };
+  return { ran: true, mode: envLive ? "live" : "dry_run", checked, outcomes, merchants };
+
+  async function actOnStall(profile: MerchantProfile, rules: MandateRule[], stall: ActStall): Promise<StallOutcome> {
+    // The query filters on the merchant and the prefix too; these are the
+    // second locks.
+    if (stall.merchant_id !== profile.merchant_id) return "out_of_scope";
+    if (!stall.paystack_reference.startsWith(profile.reference_prefix)) return "out_of_scope";
     const email = emailOrNull(stall.customer_identifier);
     if (!email) return "no_email";
     const hash = emailHash(email);
@@ -184,10 +217,10 @@ export async function runAct(secretKey: string, deps: ActDeps = {}): Promise<Act
 
     const mode: "dry_run" | "live" = envLive && rule.live_approved_at ? "live" : "dry_run";
     const since = new Date(now().getTime() - CONTACT_CAP.windowDays * 86_400_000);
-    if ((await store.recentContacts(hash, since, mode)) >= CONTACT_CAP.messages) return "contact_cap";
+    if ((await store.recentContacts(profile.merchant_id, hash, since, mode)) >= CONTACT_CAP.messages) return "contact_cap";
 
     const unsub = unsubscribeUrl(hash, env);
-    const email_ = renderRemedy(rule.remedy_type, profile!, stall, unsub);
+    const email_ = renderRemedy(rule.remedy_type, profile, stall, unsub);
 
     const actionId = await store.insertAction({
       stall_id: stall.id,
@@ -221,8 +254,8 @@ export async function runAct(secretKey: string, deps: ActDeps = {}): Promise<Act
     try {
       const sent = await getMailer().send({
         to: email,
-        fromName: profile!.sender_name,
-        replyTo: profile!.reply_to,
+        fromName: profile.sender_name,
+        replyTo: profile.reply_to,
         subject: email_.subject,
         text: email_.text,
         html: email_.html,
@@ -249,26 +282,27 @@ export function likePrefix(prefix: string): string {
 export function supabaseActStore(): ActStore {
   const db = () => supabaseAdmin();
   return {
-    async loadProfile() {
+    async loadProfiles() {
       const { data, error } = await db()
         .from("merchant_profile")
-        .select("display_name, sender_name, reply_to, reference_prefix, retry_url, quiet_end_hour, quiet_start_hour, timezone")
-        .eq("id", 1)
-        .maybeSingle<MerchantProfile>();
-      if (error) throw new Error(`act profile: ${error.message}`);
-      return data;
+        .select("merchant_id, display_name, sender_name, reply_to, reference_prefix, retry_url, quiet_end_hour, quiet_start_hour, timezone")
+        .order("merchant_id", { ascending: true });
+      if (error) throw new Error(`act profiles: ${error.message}`);
+      return (data ?? []) as MerchantProfile[];
     },
-    async loadRules() {
+    async loadRules(merchantId) {
       const { data, error } = await db()
         .from("mandate_rules")
-        .select("id, reason, remedy_type, band, min_confidence, enabled, live_approved_at");
+        .select("id, reason, remedy_type, band, min_confidence, enabled, live_approved_at")
+        .eq("merchant_id", merchantId);
       if (error) throw new Error(`act rules: ${error.message}`);
       return validRules(data ?? []);
     },
-    async candidateStalls(prefix, from, to, limit) {
+    async candidateStalls(merchantId, prefix, from, to, limit) {
       const { data, error } = await db()
         .from("stalls")
-        .select("id, paystack_reference, status, amount, currency, customer_identifier, stalled_at")
+        .select("id, merchant_id, paystack_reference, status, amount, currency, customer_identifier, stalled_at")
+        .eq("merchant_id", merchantId)
         .in("status", ["new", "diagnosed"])
         .like("paystack_reference", likePrefix(prefix))
         .gte("stalled_at", from.toISOString())
@@ -295,10 +329,11 @@ export function supabaseActStore(): ActStore {
       if (error) throw new Error(`act suppressions: ${error.message}`);
       return (count ?? 0) > 0;
     },
-    async recentContacts(hash, since, mode) {
+    async recentContacts(merchantId, hash, since, mode) {
       const { count, error } = await db()
         .from("actions")
         .select("id", { count: "exact", head: true })
+        .eq("merchant_id", merchantId)
         .eq("customer_hash", hash)
         .eq("mode", mode)
         .gte("created_at", since.toISOString())

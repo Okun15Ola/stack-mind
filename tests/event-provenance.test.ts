@@ -165,7 +165,6 @@ describe("each diagnosis stores what it rested on, computed by code", () => {
     saveDiagnosis: async (r) => void saved.push(r),
     flagBlocked: async () => {},
     loadBehaviourEvents: async () => events,
-    countMerchants: async () => 1,
   });
   const stored = (type: StoredEvent["type"], at: string, source: StoredEvent["source"], properties: Record<string, string> = {}): StoredEvent => ({
     event_id: `01JBX7Q8M2ZK5D3W0V9T4R${String(Math.random()).slice(2, 6)}`,
@@ -179,7 +178,7 @@ describe("each diagnosis stores what it rested on, computed by code", () => {
   });
 
   it("a rules diagnosis: Paystack's gateway_response is its first-hand evidence, and no trail was joined", async () => {
-    const row: StallForDiagnosis = { id: "s1", status: "new", gateway_response: "Declined", amount: 1, currency: "NGN", event_type: "transaction.failed", customer_identifier: null, payload: {} };
+    const row: StallForDiagnosis = { id: "s1", merchant_id: "okunola", status: "new", gateway_response: "Declined", amount: 1, currency: "NGN", event_type: "transaction.failed", customer_identifier: null, payload: {} };
     const saved: DiagnosisRow[] = [];
     await diagnoseStall(verified(row), { store: store(row, [], saved), model: null, now: () => NOW2 });
     assert.deepEqual(saved[0].first_hand_evidence, ["paystack:gateway_response"]);
@@ -189,6 +188,7 @@ describe("each diagnosis stores what it rested on, computed by code", () => {
   it("a behavioural diagnosis on relayed evidence: counts stored, no first-hand evidence, so Standing only", async () => {
     const row: StallForDiagnosis = {
       id: "s2",
+      merchant_id: "okunola",
       status: "new",
       gateway_response: "The transaction was not completed",
       amount: 1,
@@ -212,7 +212,7 @@ describe("each diagnosis stores what it rested on, computed by code", () => {
   });
 
   it("model says CARD_FAILING, gateway rules matched nothing, text is \"The transaction was not completed\": Ask-once blocked", async () => {
-    const row: StallForDiagnosis = { id: "s4", status: "new", gateway_response: "The transaction was not completed", amount: 1, currency: "NGN", event_type: "transaction.abandoned", customer_identifier: null, payload: {} };
+    const row: StallForDiagnosis = { id: "s4", merchant_id: "okunola", status: "new", gateway_response: "The transaction was not completed", amount: 1, currency: "NGN", event_type: "transaction.abandoned", customer_identifier: null, payload: {} };
     const model: DiagnosisModel = { classify: async () => ({ output: { reason: "CARD_FAILING", confidence: 0.9, rationale: "x" }, model: "fake:m", refusals: [] }) };
     const saved: DiagnosisRow[] = [];
     await diagnoseStall(verified(row), { store: store(row, [], saved), model, now: () => NOW2, log: () => {} });
@@ -223,7 +223,7 @@ describe("each diagnosis stores what it rested on, computed by code", () => {
   });
 
   it("whatever the model writes about its evidence is ignored", async () => {
-    const row: StallForDiagnosis = { id: "s3", status: "new", gateway_response: "The transaction was not completed", amount: 1, currency: "NGN", event_type: "transaction.abandoned", customer_identifier: null, payload: {} };
+    const row: StallForDiagnosis = { id: "s3", merchant_id: "okunola", status: "new", gateway_response: "The transaction was not completed", amount: 1, currency: "NGN", event_type: "transaction.abandoned", customer_identifier: null, payload: {} };
     const model: DiagnosisModel = {
       classify: async () => ({ output: { reason: "NO_TRUST", confidence: 0.9, rationale: "x", first_hand_evidence: ["paystack:gateway_response"], trail_sources: { server_observed: 9 } }, model: "fake:m", refusals: [] }),
     };
@@ -254,6 +254,7 @@ describe("provenance lowers confidence, it never vetoes a diagnosis", () => {
     const BUYER = "q3V9mT0b2xYkLw8RfA1sZe";
     const row: StallForDiagnosis = {
       id: "s5",
+      merchant_id: "okunola",
       status: "new",
       gateway_response: "The transaction was not completed",
       amount: 1,
@@ -293,7 +294,7 @@ describe("provenance lowers confidence, it never vetoes a diagnosis", () => {
     await diagnoseStall(
       { id: row.id, reference: "r", paystackStatus: "abandoned", gatewayResponse: row.gateway_response, verifiedAt: new Date(NOW3.getTime() - 30_000) } as VerifiedStall,
       {
-        store: { loadStall: async () => row, saveDiagnosis: async (r) => void saved.push(r), flagBlocked: async () => {}, loadBehaviourEvents: async () => events, countMerchants: async () => 1 },
+        store: { loadStall: async () => row, saveDiagnosis: async (r) => void saved.push(r), flagBlocked: async () => {}, loadBehaviourEvents: async () => events },
         model,
         now: () => NOW3,
         log: () => {},

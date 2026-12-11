@@ -6,13 +6,16 @@ import {
   verifyPaystackSignature,
   type PaystackEvent,
 } from "@/lib/paystack";
+import { paystackMerchantId } from "@/lib/merchant";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 
 export async function POST(req: Request) {
   let secretKey: string;
+  let merchantId: string;
   try {
     // The webhook never accepts a live key: paystackKeyFor refuses it here.
     secretKey = paystackKeyFor("webhook");
+    merchantId = paystackMerchantId();
   } catch (err) {
     console.error("[paystack-webhook]", err instanceof Error ? err.message : err);
     return new NextResponse(null, { status: 500 });
@@ -46,7 +49,7 @@ export async function POST(req: Request) {
   // caught, hits the unique constraint and is ignored.
   const { error } = await supabaseAdmin()
     .from("stalls")
-    .upsert(row, { onConflict: "paystack_reference", ignoreDuplicates: true });
+    .upsert({ ...row, merchant_id: merchantId }, { onConflict: "paystack_reference", ignoreDuplicates: true });
 
   if (error) {
     // Non-2xx so Paystack retries rather than the stall being lost.

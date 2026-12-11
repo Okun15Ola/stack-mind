@@ -6,6 +6,8 @@ import type { RemedyType } from "@/lib/mandate";
 // wrong diagnosis can embarrass anyone.
 
 export type MerchantProfile = {
+  // Whose Mandate this is. Every query the act stage makes is filtered by it.
+  merchant_id: string;
   display_name: string;
   sender_name: string;
   reply_to: string;

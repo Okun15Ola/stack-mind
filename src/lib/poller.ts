@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { SETTLED_STATUSES, listTransactions, stallFromTransaction, verifyTransaction, type StallRow } from "@/lib/paystack";
+
+// A stall row as stored: the Paystack mapping plus whose stall it is.
+export type StallInsert = StallRow & { merchant_id: string };
 import { supabaseAdmin } from "@/lib/supabase-admin";
 
 const POLLER_ID = "paystack_transactions";
@@ -27,8 +30,9 @@ function abandonAfterMs(): number {
 // upsert the stalls, then advance the cursor to the window's upper bound. Each
 // transaction is therefore judged once it is old enough, and the overlap plus
 // idempotent upserts cover clock skew and late indexing on Paystack's side.
-// secretKey is obtained by the poller entrypoint, see paystackKeyFor in paystack.ts.
-export async function pollPaystack(secretKey: string, now = new Date()): Promise<PollResult> {
+// secretKey and merchantId are obtained by the poller entrypoint, see
+// paystackKeyFor in paystack.ts and paystackMerchantId in merchant.ts.
+export async function pollPaystack(secretKey: string, merchantId: string, now = new Date()): Promise<PollResult> {
   const abandonAfter = abandonAfterMs();
   const db = supabaseAdmin();
   const runId = randomUUID();
@@ -63,10 +67,10 @@ export async function pollPaystack(secretKey: string, now = new Date()): Promise
 
     const transactions = from < to ? await listTransactions(secretKey, { from, to }) : [];
 
-    const byReference = new Map<string, StallRow>();
+    const byReference = new Map<string, StallInsert>();
     for (const tx of transactions) {
       const row = stallFromTransaction(tx, to);
-      if (row) byReference.set(row.paystack_reference, row);
+      if (row) byReference.set(row.paystack_reference, { ...row, merchant_id: merchantId });
     }
     const rows = [...byReference.values()];
 
@@ -96,7 +100,7 @@ export async function pollPaystack(secretKey: string, now = new Date()): Promise
 // ignoreDuplicates: a stall already captured (by webhook or an earlier poll)
 // is left as is. The select returns only the newly inserted rows. Writes only
 // to our own stalls table.
-async function insertStalls(rows: StallRow[]): Promise<number> {
+async function insertStalls(rows: StallInsert[]): Promise<number> {
   const db = supabaseAdmin();
   let inserted = 0;
   for (let i = 0; i < rows.length; i += UPSERT_CHUNK) {
@@ -124,9 +128,10 @@ export type IngestOneResult = {
 // lock. Repeat runs are no-ops: the stall is stored once.
 export async function ingestOne(
   secretKey: string,
+  merchantId: string,
   reference: string,
   now = new Date(),
-  insert: (rows: StallRow[]) => Promise<number> = insertStalls,
+  insert: (rows: StallInsert[]) => Promise<number> = insertStalls,
 ): Promise<IngestOneResult> {
   const cutoff = new Date(now.getTime() - abandonAfterMs());
   const tx = await verifyTransaction(secretKey, reference);
@@ -143,6 +148,6 @@ export async function ingestOne(
         : "too_young";
     return { reference, paystackStatus: status, outcome: "not_a_stall", why };
   }
-  const inserted = await insert([row]);
+  const inserted = await insert([{ ...row, merchant_id: merchantId }]);
   return { reference, paystackStatus: status, outcome: inserted === 1 ? "inserted" : "already_present" };
 }

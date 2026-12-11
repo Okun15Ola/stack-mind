@@ -248,9 +248,9 @@ The live list of what's being built next is the repo's open issues, not this bri
 An agent messaging real buyers without a human can damage a merchant's relationships faster than it recovers money. These are part of the pitch, not a later addition.
 
 - **Hard stop on payment.** The moment the transaction settles, every pending action for that buyer is cancelled. Chasing someone who already paid is the worst failure mode.
-- **Cap per buyer.** Three contacts maximum on a single stalled payment, ever.
+- **Cap per buyer.** Three contacts maximum on a single stalled payment, ever. The cap counts each merchant's own messages: a buyer of two merchants can hear once from each, never more from either.
 - **Quiet hours.** Nothing sent outside 8am to 8pm in the buyer's time zone.
-- **One-tap opt-out** on every message, honoured permanently across every merchant on the platform.
+- **One-tap opt-out** on every message, honoured permanently across every merchant on the platform. Opt-outs are the one thing deliberately shared between merchants; everything else Kemi holds (stalls, behaviour trails, the Mandate, actions) belongs to one merchant and is never read for another.
 - **Merchant kill switch.** One toggle stops all autonomous action immediately.
 - **Nothing invented.** The agent only sends facts from the merchant's own catalogue, policies and Paystack record. It never makes a claim the merchant has not made.
 - **Full log.** Every decision and action recorded with the signals that caused it, so the merchant can audit what was sent in their name.

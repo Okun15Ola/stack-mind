@@ -7,14 +7,18 @@
 -- work on her own"): every rule below has live_approved_at = now().
 -- To pull one rule back to dry-run:
 --   update public.mandate_rules set live_approved_at = null
---   where reason = 'NO_FUNDS_NOW' and remedy_type = 'email_retry_link';
+--   where merchant_id = '<passmate-merchant-id>' and reason = 'NO_FUNDS_NOW' and remedy_type = 'email_retry_link';
 -- To stop Kemi entirely: set OPADA_ACT_ENABLED to anything but "true".
 
 begin;
 
-insert into public.merchant_profile (id, display_name, sender_name, reply_to, reference_prefix, retry_url)
+-- Since migration 0009 the profile and rules are keyed by merchant. This file
+-- was first run before 0009 (when the profile had id = 1); 0009 moved those
+-- rows to PassMate's merchant id. Replace <passmate-merchant-id> with that id
+-- (the one 0009 printed) only if you ever re-run this on a fresh database.
+insert into public.merchant_profile (merchant_id, display_name, sender_name, reply_to, reference_prefix, retry_url)
 values (
-  1,
+  '<passmate-merchant-id>',
   'PassMate',
   'Okunola from PassMate',
   'hello@passmate.ng',
@@ -28,9 +32,9 @@ values (
 --   NO_FUNDS_NOW  -> the link stays open, no pressure.
 -- PROVIDER_DOWN, NO_TRUST and UNANSWERED_QUESTION have no rule: Kemi does
 -- nothing for them until their remedies exist.
-insert into public.mandate_rules (reason, remedy_type, band, min_confidence, live_approved_at) values
-  ('FORGOT',       'email_retry_link',      'standing', 0.600, now()),
-  ('CARD_FAILING', 'email_transfer_option', 'standing', 0.700, now()),
-  ('NO_FUNDS_NOW', 'email_retry_link',      'standing', 0.700, now());
+insert into public.mandate_rules (merchant_id, reason, remedy_type, band, min_confidence, live_approved_at) values
+  ('<passmate-merchant-id>', 'FORGOT',       'email_retry_link',      'standing', 0.600, now()),
+  ('<passmate-merchant-id>', 'CARD_FAILING', 'email_transfer_option', 'standing', 0.700, now()),
+  ('<passmate-merchant-id>', 'NO_FUNDS_NOW', 'email_retry_link',      'standing', 0.700, now());
 
 commit;
