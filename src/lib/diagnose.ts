@@ -1,5 +1,6 @@
 import { ModelRefusedError, ModelUnparseableError, getDiagnosisModel, type DiagnosisModel, type ModelRefusal } from "@/lib/diagnosis-model";
 import { RULES_MODEL_ID, classifyGatewayResponse } from "@/lib/gateway-rules";
+import { STRIPE_RULES_MODEL_ID, classifyStripeFailure } from "@/lib/stripe-rules";
 import { JOIN_TAIL_MS, selectTrailEvents, trailRefsFromTransaction, trailSources, type TrailSources, type StoredEvent, type TrailRefs, type TrailSelection } from "@/lib/behaviour/trail";
 import { evidenceGaps, type EvidenceGap } from "@/lib/evidence";
 import { firstHandEvidence, type FirstHandType } from "@/lib/first-hand";
@@ -46,6 +47,8 @@ export type StallForDiagnosis = StallForModel & {
   merchant_id: string;
   status: string;
   customer_identifier: string | null;
+  // Stripe's failure code at ingest (null for Paystack, which has none).
+  error_code?: string | null;
   // When the transaction was created. Needed to join the behaviour trail.
   stalled_at?: string | null;
 };
@@ -92,7 +95,7 @@ export function supabaseDiagnosisStore(): DiagnosisStore {
     async loadStall(id) {
       const { data, error } = await supabaseAdmin()
         .from("stalls")
-        .select("id, merchant_id, status, gateway_response, amount, currency, event_type, customer_identifier, stalled_at, payload")
+        .select("id, merchant_id, status, gateway_response, error_code, amount, currency, event_type, customer_identifier, stalled_at, payload")
         .eq("id", id)
         .single<StallForDiagnosis>();
       if (error) throw new Error(`diagnose load ${id}: ${error.message}`);
@@ -200,8 +203,19 @@ export function validateClassification(output: unknown): Classification {
 // provider has its own: Paystack's gateway_response strings, and what they
 // mean, say nothing about any other provider's. A rules match is also what
 // makes the provider's reason first-hand evidence (src/lib/first-hand.ts).
-export const RULES_FOR: Record<ProviderId, { modelId: string; classify: (raw: string | null) => RuleClassification | null }> = {
-  paystack: { modelId: RULES_MODEL_ID, classify: classifyGatewayResponse },
+export const RULES_FOR: Record<
+  ProviderId,
+  {
+    modelId: string;
+    classify: (raw: string | null) => RuleClassification | null;
+    fact: "gatewayRulesReason" | "stripeRulesReason";
+    // The raw failure reason as stored at ingest, for when re-verification
+    // returned none (PaymentProvider.rawFailureReason, without a key).
+    stored: (row: StallForDiagnosis) => string | null;
+  }
+> = {
+  paystack: { modelId: RULES_MODEL_ID, classify: classifyGatewayResponse, fact: "gatewayRulesReason", stored: (r) => r.gateway_response },
+  stripe: { modelId: STRIPE_RULES_MODEL_ID, classify: classifyStripeFailure, fact: "stripeRulesReason", stored: (r) => r.error_code ?? null },
 };
 
 function assertFresh(stall: VerifiedStall, now: Date): void {
@@ -240,7 +254,7 @@ export async function diagnoseStall(
 
   const rules = RULES_FOR[stall.provider];
   if (!rules) throw new Error(`stall ${stall.id}: no rules for provider "${String(stall.provider)}"`);
-  const gatewayResponse = stall.rawFailureReason ?? row.gateway_response;
+  const gatewayResponse = stall.rawFailureReason ?? rules.stored(row);
   let result: DiagnosisResult;
 
   const ruled = rules.classify(gatewayResponse);
@@ -254,7 +268,7 @@ export async function diagnoseStall(
       evidenceGaps: [],
       // The rules read gateway_response only; no trail is joined.
       trailSources: trailSources([]),
-      firstHandEvidence: firstHandEvidence(ruled.reason, { gatewayRulesReason: ruled.reason, trailEvents: [] }),
+      firstHandEvidence: firstHandEvidence(ruled.reason, { gatewayRulesReason: null, [rules.fact]: ruled.reason, trailEvents: [] }),
     };
   } else {
     const model = deps.model === undefined ? getDiagnosisModel() : deps.model;
@@ -267,7 +281,7 @@ export async function diagnoseStall(
     let classified;
     let gaps: EvidenceGap[] = [];
     try {
-      const input = buildModelInput(row, gatewayResponse, trail);
+      const input = buildModelInput(row, gatewayResponse, trail, stall.provider);
       gaps = evidenceGaps(input);
       assertNoPii(input, knownIdentifiers(row));
       classified = await model.classify(input);

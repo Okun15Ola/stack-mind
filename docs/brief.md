@@ -79,7 +79,7 @@ From that moment, discounting under those conditions is part of Standing. She ne
 
 It is also the honest answer to the abuse question. Kemi is powerful, but she is powerful inside a box the owner built one decision at a time.
 
-**Ask once needs first-hand evidence for the reason.** An Ask once action may only run when the diagnosis rests on at least one fact Opada observed first-hand for that reason: a Paystack field Opada fetched itself, or an event the merchant's own server saw. Browser-reported evidence can drive Standing actions, never Ask once. Provenance limits what Kemi may *do*, never what she may *conclude*. The rules and their reasoning are in `AGENTS.md`; the per-reason table is `src/lib/first-hand.ts`.
+**Ask once needs first-hand evidence for the reason.** An Ask once action may only run when the diagnosis rests on at least one fact Opada observed first-hand for that reason: a payment provider's field Opada fetched itself (Paystack or Stripe), or an event the merchant's own server saw. Browser-reported evidence can drive Standing actions, never Ask once. Provenance limits what Kemi may *do*, never what she may *conclude*. The rules and their reasoning are in `AGENTS.md`; the per-reason table is `src/lib/first-hand.ts`.
 
 ## Why it is safe to run unattended
 
@@ -236,7 +236,8 @@ The merchant sees one thing: money that was going to vanish comes back, with a l
 
 | Part | What it does |
 | --- | --- |
-| Paystack | The money trail: transactions read by a polling sweep of the Transactions API, re-verified before any diagnosis or action. Read-only endpoints only (see `AGENTS.md`). |
+| Paystack | The money trail for PassMate: transactions read by a polling sweep of the Transactions API, re-verified before any diagnosis or action. Read-only endpoints only (see `AGENTS.md`). |
+| Stripe | The money trail for Wings Chess: Checkout Sessions that expired unpaid, and failed one-off PaymentIntents, read by a polling sweep with a restricted read-only key and re-verified on Stripe before any diagnosis or action. Subscription charges are left to Stripe's own retries and emails, so a buyer is never chased twice. |
 | Groq | The diagnosis model, behind a provider seam, for stalls the deterministic gateway rules can't classify. Sees a redacted view with no customer identity. |
 | Supabase | Postgres for stalls, diagnoses and the behaviour trail, with row-level security on and a scheduled purge enforcing 30-day trail retention. |
 | Vercel | Hosts the app and the behaviour-trail ingest endpoint. |

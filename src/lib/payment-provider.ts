@@ -15,7 +15,7 @@
 
 // Every provider the code knows. The database check on stalls.provider
 // (0010_payment_provider.sql) lists the same values.
-export const PROVIDER_IDS = ["paystack"] as const;
+export const PROVIDER_IDS = ["paystack", "stripe"] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 
 export function isProviderId(v: unknown): v is ProviderId {
@@ -72,6 +72,12 @@ export interface PaymentProvider {
   readonly id: ProviderId;
   // The poller's lease and cursor row in poller_state.
   readonly pollerId: string;
+  // How long after creation a payment's outcome is final at this provider.
+  // The poller never looks at anything younger than this (or the abandon
+  // threshold, whichever is longer): a payment judged too early and passed
+  // by the cursor would never be looked at again. Stripe Checkout Sessions
+  // stay open up to 24 hours. Unset: the abandon threshold alone.
+  readonly settleDelayMs?: number;
   // Stalls among payments initiated in [from, to]. `to` is also the cutoff:
   // nothing initiated after it is old enough to call. Throws rather than
   // return a partial list, so the poller never advances past unseen data.

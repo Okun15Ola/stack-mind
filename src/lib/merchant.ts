@@ -21,9 +21,20 @@ export class MerchantIdError extends Error {
   }
 }
 
-export function paystackMerchantId(env: Record<string, string | undefined> = process.env): string {
-  const id = env[PAYSTACK_MERCHANT_FLAG]?.trim();
-  if (!id) throw new MerchantIdError(PAYSTACK_MERCHANT_FLAG, "is not set (the merchant id registered in public.merchants)");
-  if (!MERCHANT_ID_PATTERN.test(id)) throw new MerchantIdError(PAYSTACK_MERCHANT_FLAG, "is not a valid merchant id");
+// The Stripe account likewise belongs to one merchant (Wings Chess).
+export const STRIPE_MERCHANT_FLAG = "STRIPE_MERCHANT_ID";
+
+function merchantIdFrom(flag: string, env: Record<string, string | undefined>): string {
+  const id = env[flag]?.trim();
+  if (!id) throw new MerchantIdError(flag, "is not set (the merchant id registered in public.merchants)");
+  if (!MERCHANT_ID_PATTERN.test(id)) throw new MerchantIdError(flag, "is not a valid merchant id");
   return id;
+}
+
+export function paystackMerchantId(env: Record<string, string | undefined> = process.env): string {
+  return merchantIdFrom(PAYSTACK_MERCHANT_FLAG, env);
+}
+
+export function stripeMerchantId(env: Record<string, string | undefined> = process.env): string {
+  return merchantIdFrom(STRIPE_MERCHANT_FLAG, env);
 }
