@@ -175,7 +175,7 @@ describe("the trail in model input", () => {
       loadBehaviourEvents: async (merchantId, refs, until) => ((asked = { merchantId, refs, until: until.toISOString() }), events),
     };
     const NOW = new Date("2026-11-02T10:10:00Z");
-    const verified = { id: stall.id, reference: "r", paystackStatus: "abandoned", gatewayResponse: stall.gateway_response, verifiedAt: new Date(NOW.getTime() - 30_000) } as VerifiedStall;
+    const verified = { id: stall.id, reference: "r", provider: "paystack", providerStatus: "abandoned", rawFailureReason: stall.gateway_response, verifiedAt: new Date(NOW.getTime() - 30_000) } as VerifiedStall;
     await diagnoseStall(verified, { store, model, now: () => NOW, log: () => {} });
     assert.deepEqual(asked, { merchantId: "okunola", refs: { buyerRef: BUYER, sessionRef: SESSION }, until: "2026-11-02T10:20:00.000Z" });
     assert.equal(seen!.behaviour_trail.available, true);
@@ -185,7 +185,7 @@ describe("the trail in model input", () => {
 
 describe("merchant scope: trails never cross merchants", () => {
   const NOW = new Date("2026-11-02T10:10:00Z");
-  const verified = { id: stall.id, reference: "r", paystackStatus: "abandoned", gatewayResponse: stall.gateway_response, verifiedAt: new Date(NOW.getTime() - 30_000) } as VerifiedStall;
+  const verified = { id: stall.id, reference: "r", provider: "paystack", providerStatus: "abandoned", rawFailureReason: stall.gateway_response, verifiedAt: new Date(NOW.getTime() - 30_000) } as VerifiedStall;
   const neverCalled: DiagnosisModel = { classify: async () => assert.fail("model called") };
 
   // A store holding two merchants' events under the SAME refs, filtering by

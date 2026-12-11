@@ -159,7 +159,7 @@ describe("each diagnosis stores what it rested on, computed by code", () => {
   const NOW2 = new Date("2026-11-03T10:10:00Z");
   const BUYER = "q3V9mT0b2xYkLw8RfA1sZe";
   const verified = (row: StallForDiagnosis) =>
-    ({ id: row.id, reference: "r", paystackStatus: "abandoned", gatewayResponse: row.gateway_response, verifiedAt: new Date(NOW2.getTime() - 30_000) }) as VerifiedStall;
+    ({ id: row.id, reference: "r", provider: "paystack", providerStatus: "abandoned", rawFailureReason: row.gateway_response, verifiedAt: new Date(NOW2.getTime() - 30_000) }) as VerifiedStall;
   const store = (row: StallForDiagnosis, events: StoredEvent[], saved: DiagnosisRow[]): DiagnosisStore => ({
     loadStall: async () => row,
     saveDiagnosis: async (r) => void saved.push(r),
@@ -292,7 +292,7 @@ describe("provenance lowers confidence, it never vetoes a diagnosis", () => {
     };
     const saved: DiagnosisRow[] = [];
     await diagnoseStall(
-      { id: row.id, reference: "r", paystackStatus: "abandoned", gatewayResponse: row.gateway_response, verifiedAt: new Date(NOW3.getTime() - 30_000) } as VerifiedStall,
+      { id: row.id, reference: "r", provider: "paystack", providerStatus: "abandoned", rawFailureReason: row.gateway_response, verifiedAt: new Date(NOW3.getTime() - 30_000) } as VerifiedStall,
       {
         store: { loadStall: async () => row, saveDiagnosis: async (r) => void saved.push(r), flagBlocked: async () => {}, loadBehaviourEvents: async () => events },
         model,

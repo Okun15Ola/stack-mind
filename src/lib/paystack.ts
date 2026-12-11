@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import type { AbandonedBy, PaymentProvider, ProviderVerification, StallForCheck, StallRow } from "@/lib/payment-provider";
 
 // --- Which key, for which entrypoint -----------------------------------------
 //
@@ -113,23 +114,7 @@ export type PaystackTransaction = {
 
 export type PaystackEvent = { event: string; data?: PaystackTransaction };
 
-export type StallSource = "webhook" | "poll";
-export type AbandonedBy = "paystack" | "unstall" | null;
-
-export type StallRow = {
-  paystack_reference: string;
-  event_type: string;
-  source: StallSource;
-  paystack_status: string | null;
-  abandoned_by: AbandonedBy;
-  amount: number | null;
-  currency: string | null;
-  customer_identifier: string | null;
-  gateway_response: string | null;
-  error_code: string | null;
-  stalled_at: string;
-  payload: unknown;
-};
+export type { AbandonedBy, StallRow, StallSource } from "@/lib/payment-provider";
 
 function initiatedAt(tx: PaystackTransaction): Date | null {
   const raw = tx.created_at ?? tx.createdAt ?? tx.transaction_date ?? null;
@@ -141,7 +126,8 @@ function initiatedAt(tx: PaystackTransaction): Date | null {
 function baseRow(tx: PaystackTransaction) {
   const errorCode = tx.error_code ?? tx.code ?? null;
   return {
-    paystack_status: tx.status ?? null,
+    provider: "paystack" as const,
+    provider_status: tx.status ?? null,
     amount: typeof tx.amount === "number" ? tx.amount : null,
     currency: tx.currency ?? null,
     customer_identifier: tx.customer?.email ?? tx.customer?.customer_code ?? null,
@@ -159,7 +145,7 @@ export function stallFromEvent(evt: PaystackEvent): StallRow | null {
 
   return {
     ...baseRow(d),
-    paystack_reference: reference,
+    provider_reference: reference,
     event_type: evt.event,
     source: "webhook",
     abandoned_by: d.status === "abandoned" ? "paystack" : null,
@@ -189,7 +175,7 @@ export function stallFromTransaction(tx: PaystackTransaction, cutoff: Date): Sta
 
   return {
     ...baseRow(tx),
-    paystack_reference: tx.reference,
+    provider_reference: tx.reference,
     event_type: `transaction.${status}`,
     source: "poll",
     abandoned_by: abandonedBy,
@@ -323,4 +309,62 @@ export type VerifiedTransaction = PaystackTransaction & { customer?: PaystackCus
 // Current state of one transaction. Throws on any error, including an unknown reference.
 export function verifyTransaction(secretKey: string, reference: string): Promise<VerifiedTransaction> {
   return paystackRequest<VerifiedTransaction>(secretKey, "GET", `/transaction/verify/${encodeURIComponent(reference)}`);
+}
+
+// --- Paystack behind the PaymentProvider seam ---------------------------------
+//
+// The same calls, in the same order, as before the seam existed: the poller
+// lists transactions and maps them with stallFromTransaction; re-verification
+// is GET /transaction/verify/:ref, then (if unpaid) a search for a later
+// successful payment by the same customer for the same amount and currency.
+// secretKey is obtained once by the entrypoint (paystackKeyFor).
+export function paystackProvider(secretKey: string): PaymentProvider {
+  return {
+    id: "paystack",
+    pollerId: "paystack_transactions",
+
+    async listStalls({ from, to }) {
+      const transactions = from < to ? await listTransactions(secretKey, { from, to }) : [];
+      const rows: StallRow[] = [];
+      for (const tx of transactions) {
+        const row = stallFromTransaction(tx, to);
+        if (row) rows.push(row);
+      }
+      return { fetched: transactions.length, stalls: rows };
+    },
+
+    // Resolved if the customer has paid:
+    //   - this reference has since succeeded, or
+    //   - the same customer has a successful payment for the same amount and
+    //     currency since the stall began (a retry on a fresh checkout gets a
+    //     new reference, leaving the original abandoned forever).
+    async verify(stall: StallForCheck): Promise<ProviderVerification> {
+      const tx = await verifyTransaction(secretKey, stall.provider_reference);
+      const status = tx.status ?? "unknown";
+      const rawFailureReason = tx.gateway_response ?? null;
+      if (SETTLED_STATUSES.has(status)) return { status, paidReference: stall.provider_reference, rawFailureReason };
+
+      const customerId = tx.customer?.id;
+      const amount = stall.amount ?? tx.amount ?? null;
+      const currency = stall.currency ?? tx.currency ?? null;
+      if (typeof customerId !== "number" || amount === null || !currency) {
+        // Cannot rule out a payment on another reference, so refuse.
+        throw new Error(`reverify ${stall.id}: missing customer id, amount or currency; cannot check for other payments`);
+      }
+
+      const successes = await listTransactions(secretKey, {
+        from: new Date(stall.stalled_at),
+        status: "success",
+        customer: customerId,
+      });
+      const match = successes.find(
+        (t) => t.status === "success" && t.amount === amount && t.currency === currency && t.reference,
+      );
+      return { status, paidReference: match?.reference ?? null, rawFailureReason };
+    },
+
+    rawFailureReason(row) {
+      return row.gateway_response;
+    },
+  };
 }

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { runAct } from "@/lib/act";
 import { isAuthorizedCron } from "@/lib/cron-auth";
-import { paystackKeyFor } from "@/lib/paystack";
+import { paystackKeyFor, paystackProvider } from "@/lib/paystack";
 
 export const maxDuration = 60;
 
@@ -22,7 +22,7 @@ export async function GET(req: Request) {
   }
 
   try {
-    const result = await runAct(secretKey);
+    const result = await runAct({ paystack: paystackProvider(secretKey) });
     console.log("[act]", JSON.stringify(result));
     return NextResponse.json(result);
   } catch (err) {

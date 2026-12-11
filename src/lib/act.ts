@@ -3,6 +3,7 @@ import { diagnoseStall } from "@/lib/diagnose";
 import { smtpMailer, type Mailer } from "@/lib/mailer";
 import { decide, validRules, type DiagnosisForMandate, type MandateRule, type NoActionReason, type RemedyType } from "@/lib/mandate";
 import { renderRemedy, type MerchantProfile } from "@/lib/remedies";
+import type { ProviderSet } from "@/lib/payment-provider";
 import { reverifyStall, type ReverifyResult, type VerifiedStall } from "@/lib/reverify";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 
@@ -39,7 +40,8 @@ export const MAX_STALLS_PER_RUN = 10;
 export type ActStall = {
   id: string;
   merchant_id: string;
-  paystack_reference: string;
+  provider: string;
+  provider_reference: string;
   status: string;
   amount: number | null;
   currency: string | null;
@@ -110,7 +112,7 @@ export type ActResult =
 
 export type ActDeps = {
   store?: ActStore;
-  reverify?: (stallId: string) => Promise<ReverifyResult>;
+  reverify?: (stall: { id: string; provider: string }) => Promise<ReverifyResult>;
   diagnose?: (stall: VerifiedStall) => Promise<unknown>;
   mailer?: () => Mailer;
   now?: () => Date;
@@ -125,12 +127,15 @@ export function envAllowsLive(env: Record<string, string | undefined>): boolean 
   return env.OPADA_ACT_LIVE === "true";
 }
 
-export async function runAct(secretKey: string, deps: ActDeps = {}): Promise<ActResult> {
+// providers: one per payment provider this run may re-verify against, built
+// by the entrypoint from keys it obtained itself. A stall whose provider is
+// missing is never acted on (verify_failed).
+export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promise<ActResult> {
   const env = deps.env ?? process.env;
   const log = deps.log ?? ((line: string) => console.log(line));
   const now = deps.now ?? (() => new Date());
   const store = deps.store ?? supabaseActStore();
-  const reverify = deps.reverify ?? ((id: string) => reverifyStall(id, secretKey));
+  const reverify = deps.reverify ?? ((s: { id: string }) => reverifyStall(s.id, providers));
   const diagnose = deps.diagnose ?? ((s: VerifiedStall) => diagnoseStall(s));
   let mailer: Mailer | null = null;
   const getMailer = () => (mailer ??= (deps.mailer ?? (() => smtpMailer(env)))());
@@ -171,8 +176,8 @@ export async function runAct(secretKey: string, deps: ActDeps = {}): Promise<Act
         log(`[act] stall ${stall.id}: stopped (${err instanceof Error ? err.message : "unknown error"})`);
         outcome = "record_failed";
       }
-      outcomes[stall.paystack_reference] = outcome;
-      log(`[act] ${stall.paystack_reference}: ${outcome}`);
+      outcomes[stall.provider_reference] = outcome;
+      log(`[act] ${stall.provider_reference}: ${outcome}`);
     }
   }
   if (Object.values(merchants).every((m) => m === "quiet_hours")) return { ran: false, why: "quiet_hours" };
@@ -182,7 +187,7 @@ export async function runAct(secretKey: string, deps: ActDeps = {}): Promise<Act
     // The query filters on the merchant and the prefix too; these are the
     // second locks.
     if (stall.merchant_id !== profile.merchant_id) return "out_of_scope";
-    if (!stall.paystack_reference.startsWith(profile.reference_prefix)) return "out_of_scope";
+    if (!stall.provider_reference.startsWith(profile.reference_prefix)) return "out_of_scope";
     const email = emailOrNull(stall.customer_identifier);
     if (!email) return "no_email";
     const hash = emailHash(email);
@@ -191,7 +196,7 @@ export async function runAct(secretKey: string, deps: ActDeps = {}): Promise<Act
     // 1st re-verification: before diagnosing or deciding anything.
     let check: ReverifyResult;
     try {
-      check = await reverify(stall.id);
+      check = await reverify(stall);
     } catch {
       return "verify_failed";
     }
@@ -236,7 +241,7 @@ export async function runAct(secretKey: string, deps: ActDeps = {}): Promise<Act
     // the stall resolves and the database cancels this action.
     let again: ReverifyResult;
     try {
-      again = await reverify(stall.id);
+      again = await reverify(stall);
     } catch {
       return "verify_failed";
     }
@@ -301,10 +306,10 @@ export function supabaseActStore(): ActStore {
     async candidateStalls(merchantId, prefix, from, to, limit) {
       const { data, error } = await db()
         .from("stalls")
-        .select("id, merchant_id, paystack_reference, status, amount, currency, customer_identifier, stalled_at")
+        .select("id, merchant_id, provider, provider_reference, status, amount, currency, customer_identifier, stalled_at")
         .eq("merchant_id", merchantId)
         .in("status", ["new", "diagnosed"])
-        .like("paystack_reference", likePrefix(prefix))
+        .like("provider_reference", likePrefix(prefix))
         .gte("stalled_at", from.toISOString())
         .lte("stalled_at", to.toISOString())
         .order("stalled_at", { ascending: true })

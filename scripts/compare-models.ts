@@ -25,7 +25,7 @@ import { evidenceGaps } from "@/lib/evidence";
 import { classifyGatewayResponse } from "@/lib/gateway-rules";
 import { INSUFFICIENT_EVIDENCE } from "@/lib/reasons";
 import { assertNoPii, buildModelInput, knownIdentifiers } from "@/lib/redact";
-import { paystackKeyFor } from "@/lib/paystack";
+import { paystackKeyFor, paystackProvider } from "@/lib/paystack";
 import { reverifyStall } from "@/lib/reverify";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 
@@ -52,15 +52,16 @@ async function compare(reference: string, candidates: Candidate[], secretKey: st
   const { data: row, error } = await supabaseAdmin()
     .from("stalls")
     .select("id, status, gateway_response, amount, currency, event_type, customer_identifier, payload")
-    .eq("paystack_reference", reference)
+    .eq("provider", "paystack")
+    .eq("provider_reference", reference)
     .maybeSingle<StallForDiagnosis>();
   if (error) throw new Error(`load ${reference}: ${error.message}`);
   if (!row) return [`| ${reference} | not found | | | | | | |`];
 
-  const check = await reverifyStall(row.id, secretKey);
+  const check = await reverifyStall(row.id, { paystack: paystackProvider(secretKey) });
   if (check.outcome === "resolved") return [`| ${reference} | resolved (customer paid), not diagnosed | | | | | | |`];
 
-  const gatewayResponse = check.stall.gatewayResponse ?? row.gateway_response;
+  const gatewayResponse = check.stall.rawFailureReason ?? row.gateway_response;
   const rules = classifyGatewayResponse(gatewayResponse);
   const rulesCell = rules ? `${rules.reason} ${rules.confidence}` : "none";
   const input = buildModelInput(row, gatewayResponse);
@@ -68,7 +69,7 @@ async function compare(reference: string, candidates: Candidate[], secretKey: st
 
   const lines: string[] = [];
   for (const { label, model } of candidates) {
-    const prefix = `| ${reference} | ${check.stall.paystackStatus} | ${rulesCell} | ${label}`;
+    const prefix = `| ${reference} | ${check.stall.providerStatus} | ${rulesCell} | ${label}`;
     try {
       const r = await model.classify(input);
       const c = validateClassification(r.output);

@@ -6,6 +6,9 @@ import type { Mailer, OutgoingEmail } from "@/lib/mailer";
 import { decide, validRules, type DiagnosisForMandate, type MandateRule } from "@/lib/mandate";
 import { renderRemedy, type MerchantProfile } from "@/lib/remedies";
 import type { ReverifyResult, VerifiedStall } from "@/lib/reverify";
+
+// Every test injects reverify, so no provider is ever called.
+const NO_PROVIDERS = {};
 import { mailerImportViolations, mandateWriteViolations, readTree } from "./guards";
 
 const SECRET = "x".repeat(40);
@@ -130,7 +133,8 @@ const PROFILE: MerchantProfile = {
 const stall = (over: Partial<ActStall> = {}): ActStall => ({
   id: "stall-1",
   merchant_id: "okunola",
-  paystack_reference: "pm_abc",
+  provider: "paystack",
+  provider_reference: "pm_abc",
   status: "diagnosed",
   amount: 700000,
   currency: "NGN",
@@ -141,7 +145,7 @@ const stall = (over: Partial<ActStall> = {}): ActStall => ({
 
 const verified = (id: string): ReverifyResult => ({
   outcome: "open",
-  stall: { id, reference: "pm_abc", paystackStatus: "abandoned", gatewayResponse: null, verifiedAt: NOW } as unknown as VerifiedStall,
+  stall: { id, reference: "pm_abc", provider: "paystack", providerStatus: "abandoned", rawFailureReason: null, verifiedAt: NOW } as unknown as VerifiedStall,
 });
 
 function fakes(opts: {
@@ -200,7 +204,7 @@ function fakes(opts: {
       now: () => NOW,
       log: (l: string) => logs.push(l),
       mailer: () => mailer,
-      reverify: async (id: string) => {
+      reverify: async ({ id }: { id: string }) => {
         const next = verifies.shift() ?? verified(id);
         if (next.outcome === "resolved") actionStatus = "cancelled";
         return next;
@@ -216,18 +220,18 @@ function fakes(opts: {
 describe("runAct", () => {
   it("is off unless OPADA_ACT_ENABLED=true", async () => {
     const f = fakes({});
-    assert.deepEqual(await runAct("sk_test_x", f.deps({ ...ENV, OPADA_ACT_ENABLED: "" })), { ran: false, why: "disabled" });
+    assert.deepEqual(await runAct(NO_PROVIDERS, f.deps({ ...ENV, OPADA_ACT_ENABLED: "" })), { ran: false, why: "disabled" });
   });
 
   it("waits outside sending hours", async () => {
     const f = fakes({});
     const deps = { ...f.deps(), now: () => new Date("2026-12-11T21:00:00Z") };
-    assert.deepEqual(await runAct("sk_test_x", deps), { ran: false, why: "quiet_hours" });
+    assert.deepEqual(await runAct(NO_PROVIDERS, deps), { ran: false, why: "quiet_hours" });
   });
 
   it("dry-run records exactly what would be sent and sends nothing", async () => {
     const f = fakes({});
-    const r = await runAct("sk_test_x", f.deps());
+    const r = await runAct(NO_PROVIDERS, f.deps());
     assert.deepEqual(r, { ran: true, mode: "dry_run", checked: 1, outcomes: { pm_abc: "dry_run_recorded" }, merchants: { okunola: "ran" } });
     assert.equal(f.sent.length, 0);
     assert.equal(f.inserted[0].mode, "dry_run");
@@ -239,14 +243,14 @@ describe("runAct", () => {
 
   it("stays dry-run with live env when the rule isn't signed off", async () => {
     const f = fakes({});
-    await runAct("sk_test_x", f.deps({ ...ENV, OPADA_ACT_LIVE: "true" }));
+    await runAct(NO_PROVIDERS, f.deps({ ...ENV, OPADA_ACT_LIVE: "true" }));
     assert.equal(f.inserted[0].mode, "dry_run");
     assert.equal(f.sent.length, 0);
   });
 
   it("sends live only with a signed-off rule and both env flags", async () => {
     const f = fakes({ rules: [rule({ live_approved_at: "2026-12-11T09:00:00Z" })] });
-    const r = await runAct("sk_test_x", f.deps({ ...ENV, OPADA_ACT_LIVE: "true" }));
+    const r = await runAct(NO_PROVIDERS, f.deps({ ...ENV, OPADA_ACT_LIVE: "true" }));
     assert.equal(r.ran && r.outcomes.pm_abc, "sent");
     assert.equal(f.sent.length, 1);
     assert.equal(f.sent[0].to, "buyer@example.com");
@@ -255,13 +259,13 @@ describe("runAct", () => {
 
   it("a signed-off rule still stays dry-run without OPADA_ACT_LIVE", async () => {
     const f = fakes({ rules: [rule({ live_approved_at: "2026-12-11T09:00:00Z" })] });
-    await runAct("sk_test_x", f.deps({ ...ENV, OPADA_ACT_LIVE: "false" }));
+    await runAct(NO_PROVIDERS, f.deps({ ...ENV, OPADA_ACT_LIVE: "false" }));
     assert.equal(f.sent.length, 0);
   });
 
   it("never chases a buyer who already paid (first check)", async () => {
     const f = fakes({ reverify: [{ outcome: "resolved", stallId: "stall-1", paidReference: "pm_abc" }] });
-    const r = await runAct("sk_test_x", f.deps());
+    const r = await runAct(NO_PROVIDERS, f.deps());
     assert.equal(r.ran && r.outcomes.pm_abc, "paid");
     assert.equal(f.inserted.length, 0);
   });
@@ -271,7 +275,7 @@ describe("runAct", () => {
       rules: [rule({ live_approved_at: "2026-12-11T09:00:00Z" })],
       reverify: [verified("stall-1"), { outcome: "resolved", stallId: "stall-1", paidReference: "pm_abc" }],
     });
-    const r = await runAct("sk_test_x", f.deps({ ...ENV, OPADA_ACT_LIVE: "true" }));
+    const r = await runAct(NO_PROVIDERS, f.deps({ ...ENV, OPADA_ACT_LIVE: "true" }));
     assert.equal(r.ran && r.outcomes.pm_abc, "paid");
     assert.equal(f.inserted.length, 1);
     assert.equal(f.sent.length, 0);
@@ -281,14 +285,14 @@ describe("runAct", () => {
   it("a failed verification stops, never acts on stale data", async () => {
     const f = fakes({});
     const deps = { ...f.deps(), reverify: async () => Promise.reject(new Error("paystack down")) };
-    const r = await runAct("sk_test_x", deps);
+    const r = await runAct(NO_PROVIDERS, deps);
     assert.equal(r.ran && r.outcomes.pm_abc, "verify_failed");
     assert.equal(f.inserted.length, 0);
   });
 
   it("diagnoses an undiagnosed stall after verifying it", async () => {
     const f = fakes({ diagnosis: null });
-    const r = await runAct("sk_test_x", f.deps());
+    const r = await runAct(NO_PROVIDERS, f.deps());
     assert.equal(f.diagnosed, 1);
     assert.equal(r.ran && r.outcomes.pm_abc, "dry_run_recorded");
   });
@@ -298,11 +302,11 @@ describe("runAct", () => {
       [{ suppressed: true }, "opted_out"],
       [{ recent: 1 }, "contact_cap"],
       [{ stalls: [stall({ customer_identifier: "CUS_123" })] }, "no_email"],
-      [{ stalls: [stall({ paystack_reference: "sc_abc" })] }, "out_of_scope"],
+      [{ stalls: [stall({ provider_reference: "sc_abc" })] }, "out_of_scope"],
       [{ diagnosis: diag({ reason: "INSUFFICIENT_EVIDENCE", confidence: 0.95 }) }, "insufficient_evidence"],
     ] as const) {
       const f = fakes(opts);
-      const r = await runAct("sk_test_x", f.deps());
+      const r = await runAct(NO_PROVIDERS, f.deps());
       const ref = Object.keys(r.ran ? r.outcomes : {})[0];
       assert.equal(r.ran && r.outcomes[ref], expected);
       assert.equal(f.inserted.length, 0, expected);
@@ -312,7 +316,7 @@ describe("runAct", () => {
 
   it("never logs a buyer's address", async () => {
     const f = fakes({ rules: [rule({ live_approved_at: "2026-12-11T09:00:00Z" })] });
-    await runAct("sk_test_x", f.deps({ ...ENV, OPADA_ACT_LIVE: "true" }));
+    await runAct(NO_PROVIDERS, f.deps({ ...ENV, OPADA_ACT_LIVE: "true" }));
     assert.ok(f.logs.length > 0);
     assert.ok(f.logs.every((l) => !l.includes("buyer@example.com")));
   });
@@ -326,7 +330,7 @@ describe("runAct with two merchants", () => {
   function twoMerchants(opts: { wingsRules?: MandateRule[]; recentFor?: Record<string, number> } = {}) {
     const asked: string[] = [];
     const inserted: ActionInsert[] = [];
-    const stalls = [stall(), stall({ id: "stall-w", merchant_id: "wingschess", paystack_reference: "cs_abc" })];
+    const stalls = [stall(), stall({ id: "stall-w", merchant_id: "wingschess", provider_reference: "cs_abc" })];
     const store: ActStore = {
       loadProfiles: async () => [PROFILE, WINGS],
       loadRules: async (m) => (asked.push(`rules:${m}`), m === "okunola" ? [rule()] : opts.wingsRules ?? []),
@@ -345,7 +349,7 @@ describe("runAct with two merchants", () => {
       now: () => NOW,
       log: () => {},
       mailer: () => ({ send: async () => assert.fail("sent") }),
-      reverify: async (id: string) => verified(id),
+      reverify: async ({ id }: { id: string }) => verified(id),
       diagnose: async () => {},
     };
     return { deps, asked, inserted };
@@ -353,7 +357,7 @@ describe("runAct with two merchants", () => {
 
   it("each merchant's stalls are judged by that merchant's rules only", async () => {
     const f = twoMerchants();
-    const r = await runAct("sk_test_x", f.deps);
+    const r = await runAct(NO_PROVIDERS, f.deps);
     assert.ok(r.ran);
     assert.equal(r.outcomes.pm_abc, "dry_run_recorded");
     // Wings Chess has no rules: PassMate's rule never acts on its buyer.
@@ -366,7 +370,7 @@ describe("runAct with two merchants", () => {
 
   it("the contact cap counts per merchant", async () => {
     const f = twoMerchants({ wingsRules: [rule()], recentFor: { okunola: 1 } });
-    const r = await runAct("sk_test_x", f.deps);
+    const r = await runAct(NO_PROVIDERS, f.deps);
     assert.ok(r.ran);
     assert.equal(r.outcomes.pm_abc, "contact_cap");
     assert.equal(r.outcomes.cs_abc, "dry_run_recorded");
@@ -375,7 +379,7 @@ describe("runAct with two merchants", () => {
 
   it("a stall the query returned for the wrong merchant is out of scope (second lock)", async () => {
     const f = fakes({ stalls: [stall({ merchant_id: "wingschess" })] });
-    const r = await runAct("sk_test_x", f.deps());
+    const r = await runAct(NO_PROVIDERS, f.deps());
     assert.equal(r.ran && r.outcomes.pm_abc, "out_of_scope");
     assert.equal(f.inserted.length, 0);
   });
@@ -383,11 +387,11 @@ describe("runAct with two merchants", () => {
   it("quiet hours are per merchant", async () => {
     const f = twoMerchants({ wingsRules: [rule()] });
     // 21:00 UTC is 22:00 in Lagos (quiet) and 21:00 in UTC (quiet too) ...
-    const quiet = await runAct("sk_test_x", { ...f.deps, now: () => new Date("2026-12-11T21:00:00Z") });
+    const quiet = await runAct(NO_PROVIDERS, { ...f.deps, now: () => new Date("2026-12-11T21:00:00Z") });
     assert.deepEqual(quiet, { ran: false, why: "quiet_hours" });
     // ... while 19:30 UTC is 20:30 in Lagos (quiet) but 19:30 in UTC (open).
     const g = twoMerchants({ wingsRules: [rule()] });
-    const r = await runAct("sk_test_x", { ...g.deps, now: () => new Date("2026-12-11T19:30:00Z") });
+    const r = await runAct(NO_PROVIDERS, { ...g.deps, now: () => new Date("2026-12-11T19:30:00Z") });
     assert.ok(r.ran);
     assert.deepEqual(r.merchants, { okunola: "quiet_hours", wingschess: "ran" });
     assert.deepEqual(Object.keys(r.outcomes), ["cs_abc"]);
@@ -395,7 +399,7 @@ describe("runAct with two merchants", () => {
 
   it("no profiles: nothing runs", async () => {
     const f = fakes({ profiles: [] });
-    assert.deepEqual(await runAct("sk_test_x", f.deps()), { ran: false, why: "no_profile" });
+    assert.deepEqual(await runAct(NO_PROVIDERS, f.deps()), { ran: false, why: "no_profile" });
   });
 });
 
