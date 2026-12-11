@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { SETTLED_STATUSES, listTransactions, stallFromTransaction, verifyTransaction, type StallRow } from "@/lib/paystack";
-
-// A stall row as stored: the Paystack mapping plus whose stall it is.
-export type StallInsert = StallRow & { merchant_id: string };
+import type { PaymentProvider, StallRow } from "@/lib/payment-provider";
+import { SETTLED_STATUSES, stallFromTransaction, verifyTransaction } from "@/lib/paystack";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 
-const POLLER_ID = "paystack_transactions";
+// A stall row as stored: the provider's mapping plus whose stall it is.
+export type StallInsert = StallRow & { merchant_id: string };
+
+// Stalls are unique per merchant, provider and reference (0010).
+export const STALL_CONFLICT_KEY = "merchant_id,provider,provider_reference";
 const OVERLAP_MS = 5 * 60_000;
 const INITIAL_LOOKBACK_MS = 24 * 60 * 60_000;
 // Longer than the function can run, shorter than the 5-minute schedule.
@@ -26,13 +28,15 @@ function abandonAfterMs(): number {
   return minutes * 60_000;
 }
 
-// One poll: list transactions initiated in [cursor - overlap, now - abandonAfter],
+// One poll: list payments initiated in [cursor - overlap, now - abandonAfter],
 // upsert the stalls, then advance the cursor to the window's upper bound. Each
-// transaction is therefore judged once it is old enough, and the overlap plus
-// idempotent upserts cover clock skew and late indexing on Paystack's side.
-// secretKey and merchantId are obtained by the poller entrypoint, see
-// paystackKeyFor in paystack.ts and paystackMerchantId in merchant.ts.
-export async function pollPaystack(secretKey: string, merchantId: string, now = new Date()): Promise<PollResult> {
+// payment is therefore judged once it is old enough, and the overlap plus
+// idempotent upserts cover clock skew and late indexing on the provider's side.
+// The provider (built from a key the entrypoint obtained) and merchantId come
+// from the poller entrypoint, see paystackKeyFor in paystack.ts and
+// paystackMerchantId in merchant.ts. Each provider has its own cursor and lock.
+export async function pollStalls(provider: PaymentProvider, merchantId: string, now = new Date()): Promise<PollResult> {
+  const POLLER_ID = provider.pollerId;
   const abandonAfter = abandonAfterMs();
   const db = supabaseAdmin();
   const runId = randomUUID();
@@ -65,12 +69,12 @@ export async function pollPaystack(secretKey: string, merchantId: string, now = 
       ? new Date(new Date(lock.cursor).getTime() - OVERLAP_MS)
       : new Date(to.getTime() - INITIAL_LOOKBACK_MS);
 
-    const transactions = from < to ? await listTransactions(secretKey, { from, to }) : [];
+    const { fetched, stalls: found } = from < to ? await provider.listStalls({ from, to }) : { fetched: 0, stalls: [] };
 
     const byReference = new Map<string, StallInsert>();
-    for (const tx of transactions) {
-      const row = stallFromTransaction(tx, to);
-      if (row) byReference.set(row.paystack_reference, { ...row, merchant_id: merchantId });
+    for (const row of found) {
+      if (row.provider !== provider.id) throw new Error(`poller: ${provider.id} returned a ${row.provider} stall`);
+      byReference.set(row.provider_reference, { ...row, merchant_id: merchantId });
     }
     const rows = [...byReference.values()];
 
@@ -86,7 +90,7 @@ export async function pollPaystack(secretKey: string, merchantId: string, now = 
     return {
       from: from.toISOString(),
       to: to.toISOString(),
-      fetched: transactions.length,
+      fetched,
       stalls: rows.length,
       inserted,
     };
@@ -106,8 +110,8 @@ async function insertStalls(rows: StallInsert[]): Promise<number> {
   for (let i = 0; i < rows.length; i += UPSERT_CHUNK) {
     const { data, error } = await db
       .from("stalls")
-      .upsert(rows.slice(i, i + UPSERT_CHUNK), { onConflict: "paystack_reference", ignoreDuplicates: true })
-      .select("paystack_reference");
+      .upsert(rows.slice(i, i + UPSERT_CHUNK), { onConflict: STALL_CONFLICT_KEY, ignoreDuplicates: true })
+      .select("provider_reference");
     if (error) throw new Error(`stalls upsert: ${error.message}`);
     inserted += data?.length ?? 0;
   }
@@ -122,7 +126,7 @@ export type IngestOneResult = {
   why?: "settled" | "too_young" | "no_creation_time" | "reference_mismatch";
 };
 
-// Ingests one transaction by reference, on demand: the same judgement as the
+// Paystack only. Ingests one transaction by reference, on demand: the same judgement as the
 // sweep (stallFromTransaction, same abandon threshold), applied to a single
 // GET /transaction/verify/:reference. It doesn't touch the sweep's cursor or
 // lock. Repeat runs are no-ops: the stall is stored once.

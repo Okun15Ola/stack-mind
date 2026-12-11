@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { isAuthorizedCron } from "@/lib/cron-auth";
 import { paystackMerchantId } from "@/lib/merchant";
-import { paystackKeyFor } from "@/lib/paystack";
-import { pollPaystack } from "@/lib/poller";
+import { paystackKeyFor, paystackProvider } from "@/lib/paystack";
+import { pollStalls } from "@/lib/poller";
 import { retentionStatus, supabaseRetentionCheck } from "@/lib/behaviour/retention";
 
 export const maxDuration = 60;
@@ -23,7 +23,7 @@ export async function GET(req: Request) {
   }
 
   try {
-    const result = await pollPaystack(secretKey, merchantId);
+    const result = await pollStalls(paystackProvider(secretKey), merchantId);
     // Retention runs in pg_cron, not here; this only checks it is running.
     const retention = await checkRetention();
     console.log("[poll-paystack]", JSON.stringify({ ...result, retention }));

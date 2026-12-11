@@ -13,8 +13,8 @@
 // Output carries references and statuses only, never customer data.
 
 import { paystackMerchantId } from "@/lib/merchant";
-import { paystackKeyFor } from "@/lib/paystack";
-import { ingestOne, pollPaystack } from "@/lib/poller";
+import { paystackKeyFor, paystackProvider } from "@/lib/paystack";
+import { ingestOne, pollStalls } from "@/lib/poller";
 
 async function main(): Promise<number> {
   // Refuses to start on a disallowed key setup, before anything else runs.
@@ -27,7 +27,7 @@ async function main(): Promise<number> {
   }
 
   if (args.length === 0) {
-    const result = await pollPaystack(secretKey, merchantId);
+    const result = await pollStalls(paystackProvider(secretKey), merchantId);
     console.log(JSON.stringify({ mode: "sweep", ...result }, null, 2));
     return 0;
   }

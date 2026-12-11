@@ -35,7 +35,7 @@ const declines: StallForDiagnosis[] = [
 ];
 
 const verified = (row: StallForDiagnosis) =>
-  ({ id: row.id, reference: "ref", paystackStatus: "abandoned", gatewayResponse: row.gateway_response, verifiedAt: new Date(NOW.getTime() - 30_000) }) as VerifiedStall;
+  ({ id: row.id, reference: "ref", provider: "paystack", providerStatus: "abandoned", rawFailureReason: row.gateway_response, verifiedAt: new Date(NOW.getTime() - 30_000) }) as VerifiedStall;
 
 function memoryStore(rows: StallForDiagnosis[]) {
   const saved: DiagnosisRow[] = [];

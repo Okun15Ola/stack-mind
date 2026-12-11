@@ -3,7 +3,8 @@ import { RULES_MODEL_ID, classifyGatewayResponse } from "@/lib/gateway-rules";
 import { JOIN_TAIL_MS, selectTrailEvents, trailRefsFromTransaction, trailSources, type TrailSources, type StoredEvent, type TrailRefs, type TrailSelection } from "@/lib/behaviour/trail";
 import { evidenceGaps, type EvidenceGap } from "@/lib/evidence";
 import { firstHandEvidence, type FirstHandType } from "@/lib/first-hand";
-import { isOutcome, type Classification } from "@/lib/reasons";
+import type { ProviderId } from "@/lib/payment-provider";
+import { isOutcome, type Classification, type RuleClassification } from "@/lib/reasons";
 import { PiiLeakError, assertNoPii, buildModelInput, knownIdentifiers, scrubText, transactionFromPayload, type StallForModel } from "@/lib/redact";
 import type { VerifiedStall } from "@/lib/reverify";
 import { supabaseAdmin } from "@/lib/supabase-admin";
@@ -195,6 +196,14 @@ export function validateClassification(output: unknown): Classification {
   };
 }
 
+// The deterministic rules for each provider's raw failure reason. Each
+// provider has its own: Paystack's gateway_response strings, and what they
+// mean, say nothing about any other provider's. A rules match is also what
+// makes the provider's reason first-hand evidence (src/lib/first-hand.ts).
+export const RULES_FOR: Record<ProviderId, { modelId: string; classify: (raw: string | null) => RuleClassification | null }> = {
+  paystack: { modelId: RULES_MODEL_ID, classify: classifyGatewayResponse },
+};
+
 function assertFresh(stall: VerifiedStall, now: Date): void {
   const age = now.getTime() - stall.verifiedAt.getTime();
   if (age > MAX_VERIFICATION_AGE_MS) {
@@ -205,12 +214,13 @@ function assertFresh(stall: VerifiedStall, now: Date): void {
 }
 
 // Diagnoses one stall and records it. Takes a VerifiedStall, so the caller has
-// already re-checked Paystack and the customer has not paid.
+// already re-checked the provider and the customer has not paid.
 //
-// Classification rests on gateway_response: known Paystack strings are
-// classified by rule with no external call; anything else goes to the
-// configured model as an allowlisted, redacted view of the stall. With no
-// model configured, an unrecognised stall throws and stays undiagnosed.
+// Classification rests on the provider's raw failure reason (Paystack:
+// gateway_response): strings that provider's rules know are classified with no
+// external call; anything else goes to the configured model as an
+// allowlisted, redacted view of the stall. With no model configured, an
+// unrecognised stall throws and stays undiagnosed.
 export async function diagnoseStall(
   stall: VerifiedStall,
   deps: {
@@ -228,15 +238,17 @@ export async function diagnoseStall(
   const row = await store.loadStall(stall.id);
   if (row.status === "resolved") throw new Error(`stall ${stall.id} is resolved; refusing to diagnose`);
 
-  const gatewayResponse = stall.gatewayResponse ?? row.gateway_response;
+  const rules = RULES_FOR[stall.provider];
+  if (!rules) throw new Error(`stall ${stall.id}: no rules for provider "${String(stall.provider)}"`);
+  const gatewayResponse = stall.rawFailureReason ?? row.gateway_response;
   let result: DiagnosisResult;
 
-  const ruled = classifyGatewayResponse(gatewayResponse);
+  const ruled = rules.classify(gatewayResponse);
   if (ruled) {
     result = {
       ...ruled,
       stallId: stall.id,
-      model: RULES_MODEL_ID,
+      model: rules.modelId,
       source: "rules",
       refusals: [],
       evidenceGaps: [],

@@ -7,7 +7,7 @@
 // Reads .env.local; test-mode Paystack key only.
 
 import { diagnoseStall } from "@/lib/diagnose";
-import { paystackKeyFor } from "@/lib/paystack";
+import { paystackKeyFor, paystackProvider } from "@/lib/paystack";
 import { merchantView } from "@/lib/evidence";
 import { reverifyStall } from "@/lib/reverify";
 import { supabaseAdmin } from "@/lib/supabase-admin";
@@ -24,7 +24,8 @@ async function main(): Promise<number> {
   const { data: stall, error } = await supabaseAdmin()
     .from("stalls")
     .select("id")
-    .eq("paystack_reference", reference)
+    .eq("provider", "paystack")
+    .eq("provider_reference", reference)
     .maybeSingle<{ id: string }>();
   if (error) throw new Error(error.message);
   if (!stall) {
@@ -32,7 +33,7 @@ async function main(): Promise<number> {
     return 1;
   }
 
-  const check = await reverifyStall(stall.id, secretKey);
+  const check = await reverifyStall(stall.id, { paystack: paystackProvider(secretKey) });
   if (check.outcome === "resolved") {
     console.log(JSON.stringify({ reference, outcome: "resolved", paidReference: check.paidReference }, null, 2));
     return 0;
@@ -40,7 +41,7 @@ async function main(): Promise<number> {
 
   const result = await diagnoseStall(check.stall);
   const shownToMerchant = merchantView(result);
-  console.log(JSON.stringify({ reference, paystackStatus: check.stall.paystackStatus, ...result, shownToMerchant }, null, 2));
+  console.log(JSON.stringify({ reference, providerStatus: check.stall.providerStatus, ...result, shownToMerchant }, null, 2));
   return 0;
 }
 

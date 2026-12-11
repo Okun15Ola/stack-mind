@@ -6,6 +6,7 @@ import {
   verifyPaystackSignature,
   type PaystackEvent,
 } from "@/lib/paystack";
+import { STALL_CONFLICT_KEY } from "@/lib/poller";
 import { paystackMerchantId } from "@/lib/merchant";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 
@@ -45,11 +46,11 @@ export async function POST(req: Request) {
     return new NextResponse(null, { status: 200 });
   }
 
-  // Idempotent on paystack_reference: a replay, or a stall the poller already
+  // Idempotent on (merchant, provider, reference): a replay, or a stall the poller already
   // caught, hits the unique constraint and is ignored.
   const { error } = await supabaseAdmin()
     .from("stalls")
-    .upsert({ ...row, merchant_id: merchantId }, { onConflict: "paystack_reference", ignoreDuplicates: true });
+    .upsert({ ...row, merchant_id: merchantId }, { onConflict: STALL_CONFLICT_KEY, ignoreDuplicates: true });
 
   if (error) {
     // Non-2xx so Paystack retries rather than the stall being lost.

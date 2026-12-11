@@ -52,9 +52,10 @@ const realAbandoned: StallForDiagnosis = {
 function verified(row: StallForDiagnosis, paystackStatus: string, ageMs = 30_000): VerifiedStall {
   return {
     id: row.id,
+    provider: "paystack",
     reference: "ref",
-    paystackStatus,
-    gatewayResponse: row.gateway_response,
+    providerStatus: paystackStatus,
+    rawFailureReason: row.gateway_response,
     verifiedAt: new Date(NOW.getTime() - ageMs),
   } as VerifiedStall;
 }

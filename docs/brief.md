@@ -228,7 +228,7 @@ The agent runs in the background. The merchant installs it and does nothing else
 
 **Mandate.** Look up whether the remedy for that reason is permitted. The owner writes the Mandate; Kemi never does. The reason maps to a permitted action, or it maps to nothing and she asks.
 
-**Action.** Execute the permitted remedy without asking anyone, after re-verifying against Paystack immediately beforehand. The remedy for each reason is in the stall taxonomy.
+**Action.** Execute the permitted remedy without asking anyone, after re-verifying against the payment provider (Paystack today) immediately beforehand, and only ever against the provider the stall came from. The remedy for each reason is in the stall taxonomy.
 
 The merchant sees one thing: money that was going to vanish comes back, with a line saying what the agent did and why.
 

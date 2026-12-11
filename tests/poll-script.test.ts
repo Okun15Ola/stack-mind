@@ -37,7 +37,7 @@ function memoryStalls() {
   const insert = async (batch: StallInsert[]) => {
     let n = 0;
     for (const r of batch) {
-      if (rows.some((x) => x.paystack_reference === r.paystack_reference)) continue;
+      if (rows.some((x) => x.provider_reference === r.provider_reference)) continue;
       rows.push(r);
       n++;
     }

@@ -21,8 +21,17 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 - If it returns `resolved`, stop. The stall is marked `resolved` and its pending or scheduled actions are cancelled automatically.
 - If it throws, stop. Don't fall back to acting on stale data.
 - Diagnosis and action code should take a `VerifiedStall`, which only `reverifyStall()` can produce.
+- A stall is re-verified only against its own provider (`stalls.provider`). `reverifyStall()` takes the run's providers and refuses a stall whose provider is unknown or missing (`providerFor()` in `src/lib/payment-provider.ts`). A reference unknown to the wrong provider would read as "not paid".
 - The database enforces this independently. Inserting a diagnosis or an action, or moving an action to `executing`, is refused unless the stall was verified in the last 10 minutes and isn't resolved.
 - New actions default to `mode = 'dry_run'`. Nothing runs in `live` mode, and no message reaches a real buyer, without Okunola's explicit sign-off.
+
+### Payment providers (`src/lib/payment-provider.ts`)
+
+- **Every provider sits behind `PaymentProvider`**: `listStalls`, `verify` and `rawFailureReason`. It is shaped like `DiagnosisModel`: the provider fetches and maps, and every judgement (why it stalled, whether to act) stays in Opada's code.
+- **Paystack is `paystackProvider()` in `src/lib/paystack.ts`.** It makes the same calls in the same order as before the seam, through `paystackRequest()` and its allowlist.
+- **Each provider has its own rules** (`RULES_FOR` in `src/lib/diagnose.ts`). `src/lib/gateway-rules.ts` is Paystack's and only ever reads Paystack's `gateway_response`. Don't assume one provider's failure text, or its mislabelling, means anything for another.
+- **Stalls are unique per (merchant, provider, reference)** (migration 0010). Upsert on `STALL_CONFLICT_KEY` in `src/lib/poller.ts`.
+- **Each provider polls with its own cursor and lease** (`pollerId`, a row in `poller_state`).
 
 ### Diagnosis (`src/lib/diagnose.ts`)
 
@@ -63,7 +72,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
   - Every remedy has an owner-set minimum confidence, as a second line of defence behind `INSUFFICIENT_EVIDENCE`. Below it, no action.
   - Ask-once remedies pass `askOnceAllowed()` (see Behaviour trail, provenance). Standing remedies don't need first-hand evidence.
   - **The confidence floor is NEVER applied to `INSUFFICIENT_EVIDENCE`.** An `INSUFFICIENT_EVIDENCE` at 0.85 would pass a 0.7 floor while meaning the opposite of what it looks like. The floor only ever compares against confidence in a reason.
-- **Never add fields that carry the status** to model input: status, `abandoned_by`, `paystack_status`, `event_type`, `source`.
+- **Never add fields that carry the status** to model input: status, `abandoned_by`, `provider_status`, `event_type`, `source`.
 
 ### Customer data
 

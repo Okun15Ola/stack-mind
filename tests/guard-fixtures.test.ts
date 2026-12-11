@@ -155,7 +155,7 @@ export function supabaseActStore() {
       await db().from("mandate_rules").select("id").eq("merchant_id", merchantId);
     },
     async candidateStalls(merchantId, prefix, from, to, limit) {
-      await db().from("stalls").select("id").eq("merchant_id", merchantId).like("paystack_reference", prefix);
+      await db().from("stalls").select("id").eq("merchant_id", merchantId).like("provider_reference", prefix);
     },
     async recentContacts(merchantId, hash, since, mode) {
       await db().from("actions").select("id").eq("merchant_id", merchantId).eq("customer_hash", hash);
