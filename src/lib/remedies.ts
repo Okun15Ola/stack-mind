@@ -1,0 +1,87 @@
+import type { RemedyType } from "@/lib/mandate";
+
+// The emails behind each remedy. Plain, short, from a person, in the
+// merchant's name. No buyer name, no card details, nothing from the Paystack
+// payload except the amount: the fewer buyer facts in a message, the less a
+// wrong diagnosis can embarrass anyone.
+
+export type MerchantProfile = {
+  display_name: string;
+  sender_name: string;
+  reply_to: string;
+  reference_prefix: string;
+  retry_url: string;
+  quiet_end_hour: number;
+  quiet_start_hour: number;
+  timezone: string;
+};
+
+export type RemedyEmail = {
+  subject: string;
+  text: string;
+  html: string;
+  link: string;
+};
+
+export function formatAmount(amountMinor: number | null, currency: string | null): string | null {
+  if (typeof amountMinor !== "number" || !Number.isFinite(amountMinor) || amountMinor <= 0 || !currency) return null;
+  const major = amountMinor / 100;
+  const symbol = currency === "NGN" ? "₦" : `${currency} `;
+  return `${symbol}${major.toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+}
+
+function body(remedy: RemedyType, merchant: string, amount: string | null): { subject: string; lines: string[]; button: string } {
+  const what = amount ? `your ${amount} payment to ${merchant}` : `your payment to ${merchant}`;
+  switch (remedy) {
+    case "email_transfer_option":
+      return {
+        subject: `Another way to pay ${merchant}`,
+        lines: [
+          `It looks like the card didn't go through for ${what}. That happens a lot with Nigerian cards and isn't anything you did.`,
+          `You don't need to try the same card again. On the payment page you can choose Bank Transfer or USSD instead, and it goes through in a minute.`,
+        ],
+        button: "Pay by transfer or USSD",
+      };
+    case "email_retry_link":
+      return {
+        subject: `Your ${merchant} payment`,
+        lines: [
+          `You started ${what} but it didn't finish.`,
+          `No rush. The link below takes you straight back whenever you're ready, and you can pay by card, transfer or USSD.`,
+        ],
+        button: "Finish my payment",
+      };
+  }
+}
+
+export function renderRemedy(
+  remedy: RemedyType,
+  profile: Pick<MerchantProfile, "display_name" | "sender_name" | "retry_url">,
+  stall: { amount: number | null; currency: string | null },
+  unsubscribeUrl: string,
+): RemedyEmail {
+  const amount = formatAmount(stall.amount, stall.currency);
+  const { subject, lines, button } = body(remedy, profile.display_name, amount);
+  const link = profile.retry_url;
+  const sign = profile.sender_name;
+  const stop = "Don't want these emails? Unsubscribe";
+
+  const text = ["Hi,", "", ...lines.flatMap((l) => [l, ""]), `${button}: ${link}`, "", sign, "", `${stop}: ${unsubscribeUrl}`].join("\n");
+
+  const p = (s: string) => `<p style="margin:0 0 14px;font:15px/1.55 Arial,sans-serif;color:#0F2A28">${escapeHtml(s)}</p>`;
+  const html = [
+    `<div style="max-width:520px;margin:0 auto;padding:24px">`,
+    p("Hi,"),
+    ...lines.map(p),
+    `<p style="margin:22px 0"><a href="${escapeHtml(link)}" style="background:#0F766E;color:#fff;text-decoration:none;padding:12px 20px;border-radius:8px;font:600 15px Arial,sans-serif;display:inline-block">${escapeHtml(button)}</a></p>`,
+    p(sign),
+    `<p style="margin:28px 0 0;font:12px Arial,sans-serif;color:#6b7c7a"><a href="${escapeHtml(unsubscribeUrl)}" style="color:#6b7c7a">${escapeHtml(stop)}</a></p>`,
+    `</div>`,
+  ].join("");
+
+  return { subject, text, html, link };
+}

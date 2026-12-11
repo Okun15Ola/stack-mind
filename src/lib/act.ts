@@ -1,0 +1,333 @@
+import { CONTACT_CAP, emailHash, emailOrNull, unsubscribeUrl, withinSendingHours } from "@/lib/contact";
+import { diagnoseStall } from "@/lib/diagnose";
+import { smtpMailer, type Mailer } from "@/lib/mailer";
+import { decide, validRules, type DiagnosisForMandate, type MandateRule, type NoActionReason, type RemedyType } from "@/lib/mandate";
+import { renderRemedy, type MerchantProfile } from "@/lib/remedies";
+import { reverifyStall, type ReverifyResult, type VerifiedStall } from "@/lib/reverify";
+import { supabaseAdmin } from "@/lib/supabase-admin";
+
+// The act stage: diagnosed stall -> Mandate lookup -> one email, or nothing.
+//
+// Order per stall, and why:
+//   1. cheap local checks (in scope, has an email, not opted out);
+//   2. reverifyStall(): never chase someone who already paid;
+//   3. diagnose if not yet diagnosed (diagnosis needs that fresh verification);
+//   4. decide(): a lookup against the owner's rules, never a judgement;
+//   5. contact cap, then record the action with exactly what would be sent;
+//   6. reverifyStall() AGAIN, immediately before executing. A payment that
+//      lands in between cancels the action (database trigger);
+//   7. dry-run: record it as skipped with dry_run: true and send nothing.
+//      live: only for a rule Okunola signed off (live_approved_at), with
+//      OPADA_ACT_LIVE=true. The database refuses a
+//      live action without the sign-off whatever the env says.
+//
+// Logs carry stall ids, references and outcome codes only. Never an address.
+
+// A buyer gets at least this long to finish on their own before Kemi writes,
+// and nothing older than the max is chased (Paystack abandons at ~24h).
+export const MIN_STALL_AGE_MS = 60 * 60_000;
+export const MAX_STALL_AGE_MS = 48 * 60 * 60_000;
+export const MAX_STALLS_PER_RUN = 10;
+
+export type ActStall = {
+  id: string;
+  paystack_reference: string;
+  status: string;
+  amount: number | null;
+  currency: string | null;
+  customer_identifier: string | null;
+  stalled_at: string;
+};
+
+export type ActionInsert = {
+  stall_id: string;
+  diagnosis_id: string;
+  remedy_type: RemedyType;
+  payload: { channel: "email"; subject: string; text: string; link: string; rule_id: string };
+  mode: "dry_run" | "live";
+  status: "pending";
+  customer_hash: string;
+};
+
+export type ActionPatch = {
+  status: "executing" | "succeeded" | "failed" | "skipped";
+  executed_at?: string;
+  result?: Record<string, unknown>;
+};
+
+export interface ActStore {
+  loadProfile(): Promise<MerchantProfile | null>;
+  loadRules(): Promise<MandateRule[]>;
+  candidateStalls(prefix: string, from: Date, to: Date, limit: number): Promise<ActStall[]>;
+  loadDiagnosis(stallId: string): Promise<DiagnosisForMandate | null>;
+  isSuppressed(hash: string): Promise<boolean>;
+  // Actions for this buyer since `since` in this mode, not cancelled or failed.
+  recentContacts(hash: string, since: Date, mode: "dry_run" | "live"): Promise<number>;
+  hasAction(stallId: string, remedy: RemedyType): Promise<boolean>;
+  insertAction(row: ActionInsert): Promise<string>;
+  actionStatus(id: string): Promise<string>;
+  markAction(id: string, patch: ActionPatch): Promise<void>;
+}
+
+export type StallOutcome =
+  | "paid"
+  | "no_email"
+  | "opted_out"
+  | "out_of_scope"
+  | "diagnosis_failed"
+  | "verify_failed"
+  | "already_acted"
+  | "contact_cap"
+  | "dry_run_recorded"
+  | "sent"
+  | "send_failed"
+  | "record_failed"
+  | NoActionReason;
+
+export type ActResult =
+  | { ran: false; why: "disabled" | "no_profile" | "quiet_hours" }
+  | { ran: true; mode: "dry_run" | "live"; checked: number; outcomes: Record<string, StallOutcome> };
+
+export type ActDeps = {
+  store?: ActStore;
+  reverify?: (stallId: string) => Promise<ReverifyResult>;
+  diagnose?: (stall: VerifiedStall) => Promise<unknown>;
+  mailer?: () => Mailer;
+  now?: () => Date;
+  log?: (line: string) => void;
+  env?: Record<string, string | undefined>;
+};
+
+// The act stage's own switch. Only the exact value "true" is on.
+// OPADA_DRY_RUN is not read here: it belongs to the read-only live-key
+// entrypoints (the poller needs it set), not to sending.
+export function envAllowsLive(env: Record<string, string | undefined>): boolean {
+  return env.OPADA_ACT_LIVE === "true";
+}
+
+export async function runAct(secretKey: string, deps: ActDeps = {}): Promise<ActResult> {
+  const env = deps.env ?? process.env;
+  const log = deps.log ?? ((line: string) => console.log(line));
+  const now = deps.now ?? (() => new Date());
+  const store = deps.store ?? supabaseActStore();
+  const reverify = deps.reverify ?? ((id: string) => reverifyStall(id, secretKey));
+  const diagnose = deps.diagnose ?? ((s: VerifiedStall) => diagnoseStall(s));
+  let mailer: Mailer | null = null;
+  const getMailer = () => (mailer ??= (deps.mailer ?? (() => smtpMailer(env)))());
+
+  // Kill switch. Unset is off.
+  if (env.OPADA_ACT_ENABLED !== "true") return { ran: false, why: "disabled" };
+
+  const profile = await store.loadProfile();
+  if (!profile) return { ran: false, why: "no_profile" };
+
+  const start = now();
+  if (!withinSendingHours(start, profile)) return { ran: false, why: "quiet_hours" };
+
+  const envLive = envAllowsLive(env);
+  const rules = validRules(await store.loadRules());
+  const stalls = await store.candidateStalls(
+    profile.reference_prefix,
+    new Date(start.getTime() - MAX_STALL_AGE_MS),
+    new Date(start.getTime() - MIN_STALL_AGE_MS),
+    MAX_STALLS_PER_RUN,
+  );
+
+  const outcomes: Record<string, StallOutcome> = {};
+  for (const stall of stalls) {
+    let outcome: StallOutcome;
+    try {
+      outcome = await actOnStall(stall);
+    } catch (err) {
+      log(`[act] stall ${stall.id}: stopped (${err instanceof Error ? err.message : "unknown error"})`);
+      outcome = "record_failed";
+    }
+    outcomes[stall.paystack_reference] = outcome;
+    log(`[act] ${stall.paystack_reference}: ${outcome}`);
+  }
+  return { ran: true, mode: envLive ? "live" : "dry_run", checked: stalls.length, outcomes };
+
+  async function actOnStall(stall: ActStall): Promise<StallOutcome> {
+    // The query filters on the prefix too; this is the second lock.
+    if (!stall.paystack_reference.startsWith(profile!.reference_prefix)) return "out_of_scope";
+    const email = emailOrNull(stall.customer_identifier);
+    if (!email) return "no_email";
+    const hash = emailHash(email);
+    if (await store.isSuppressed(hash)) return "opted_out";
+
+    // 1st re-verification: before diagnosing or deciding anything.
+    let check: ReverifyResult;
+    try {
+      check = await reverify(stall.id);
+    } catch {
+      return "verify_failed";
+    }
+    if (check.outcome === "resolved") return "paid";
+
+    let diagnosis = await store.loadDiagnosis(stall.id);
+    if (!diagnosis) {
+      try {
+        await diagnose(check.stall);
+      } catch (err) {
+        log(`[act] stall ${stall.id}: diagnosis failed (${err instanceof Error ? err.message : "unknown error"})`);
+        return "diagnosis_failed";
+      }
+      diagnosis = await store.loadDiagnosis(stall.id);
+      if (!diagnosis) return "diagnosis_failed";
+    }
+
+    const decision = decide(diagnosis, rules);
+    if (decision.kind === "none") return decision.why;
+    const rule = decision.rule;
+
+    if (await store.hasAction(stall.id, rule.remedy_type)) return "already_acted";
+
+    const mode: "dry_run" | "live" = envLive && rule.live_approved_at ? "live" : "dry_run";
+    const since = new Date(now().getTime() - CONTACT_CAP.windowDays * 86_400_000);
+    if ((await store.recentContacts(hash, since, mode)) >= CONTACT_CAP.messages) return "contact_cap";
+
+    const unsub = unsubscribeUrl(hash, env);
+    const email_ = renderRemedy(rule.remedy_type, profile!, stall, unsub);
+
+    const actionId = await store.insertAction({
+      stall_id: stall.id,
+      diagnosis_id: diagnosis.id,
+      remedy_type: rule.remedy_type,
+      payload: { channel: "email", subject: email_.subject, text: email_.text, link: email_.link, rule_id: rule.id },
+      mode,
+      status: "pending",
+      customer_hash: hash,
+    });
+
+    // 2nd re-verification: immediately before executing. If the buyer paid,
+    // the stall resolves and the database cancels this action.
+    let again: ReverifyResult;
+    try {
+      again = await reverify(stall.id);
+    } catch {
+      return "verify_failed";
+    }
+    if (again.outcome === "resolved") return "paid";
+    if ((await store.actionStatus(actionId)) !== "pending") return "paid";
+
+    if (mode === "dry_run") {
+      await store.markAction(actionId, { status: "skipped", executed_at: now().toISOString(), result: { dry_run: true } });
+      return "dry_run_recorded";
+    }
+
+    // Live. The move to executing is re-checked by the database (fresh
+    // verification, stall not resolved).
+    await store.markAction(actionId, { status: "executing" });
+    try {
+      const sent = await getMailer().send({
+        to: email,
+        fromName: profile!.sender_name,
+        replyTo: profile!.reply_to,
+        subject: email_.subject,
+        text: email_.text,
+        html: email_.html,
+        unsubscribeUrl: unsub,
+      });
+      await store.markAction(actionId, { status: "succeeded", executed_at: now().toISOString(), result: { message_id: sent.messageId } });
+      return "sent";
+    } catch (err) {
+      await store.markAction(actionId, {
+        status: "failed",
+        executed_at: now().toISOString(),
+        result: { error: err instanceof Error ? err.message : "unknown error" },
+      });
+      return "send_failed";
+    }
+  }
+}
+
+// LIKE treats _ and % as wildcards; PassMate's prefix is "pm_".
+export function likePrefix(prefix: string): string {
+  return `${prefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}
+
+export function supabaseActStore(): ActStore {
+  const db = () => supabaseAdmin();
+  return {
+    async loadProfile() {
+      const { data, error } = await db()
+        .from("merchant_profile")
+        .select("display_name, sender_name, reply_to, reference_prefix, retry_url, quiet_end_hour, quiet_start_hour, timezone")
+        .eq("id", 1)
+        .maybeSingle<MerchantProfile>();
+      if (error) throw new Error(`act profile: ${error.message}`);
+      return data;
+    },
+    async loadRules() {
+      const { data, error } = await db()
+        .from("mandate_rules")
+        .select("id, reason, remedy_type, band, min_confidence, enabled, live_approved_at");
+      if (error) throw new Error(`act rules: ${error.message}`);
+      return validRules(data ?? []);
+    },
+    async candidateStalls(prefix, from, to, limit) {
+      const { data, error } = await db()
+        .from("stalls")
+        .select("id, paystack_reference, status, amount, currency, customer_identifier, stalled_at")
+        .in("status", ["new", "diagnosed"])
+        .like("paystack_reference", likePrefix(prefix))
+        .gte("stalled_at", from.toISOString())
+        .lte("stalled_at", to.toISOString())
+        .order("stalled_at", { ascending: true })
+        .limit(limit);
+      if (error) throw new Error(`act stalls: ${error.message}`);
+      return (data ?? []) as ActStall[];
+    },
+    async loadDiagnosis(stallId) {
+      const { data, error } = await db()
+        .from("diagnoses")
+        .select("id, reason, confidence, first_hand_evidence")
+        .eq("stall_id", stallId)
+        .maybeSingle<{ id: string; reason: string; confidence: number | string; first_hand_evidence: string[] }>();
+      if (error) throw new Error(`act diagnosis: ${error.message}`);
+      return data ? { ...data, confidence: Number(data.confidence) } : null;
+    },
+    async isSuppressed(hash) {
+      const { count, error } = await db()
+        .from("contact_suppressions")
+        .select("email_hash", { count: "exact", head: true })
+        .eq("email_hash", hash);
+      if (error) throw new Error(`act suppressions: ${error.message}`);
+      return (count ?? 0) > 0;
+    },
+    async recentContacts(hash, since, mode) {
+      const { count, error } = await db()
+        .from("actions")
+        .select("id", { count: "exact", head: true })
+        .eq("customer_hash", hash)
+        .eq("mode", mode)
+        .gte("created_at", since.toISOString())
+        .not("status", "in", "(cancelled,failed)");
+      if (error) throw new Error(`act contact cap: ${error.message}`);
+      return count ?? 0;
+    },
+    async hasAction(stallId, remedy) {
+      const { count, error } = await db()
+        .from("actions")
+        .select("id", { count: "exact", head: true })
+        .eq("stall_id", stallId)
+        .eq("remedy_type", remedy);
+      if (error) throw new Error(`act existing action: ${error.message}`);
+      return (count ?? 0) > 0;
+    },
+    async insertAction(row) {
+      const { data, error } = await db().from("actions").insert(row).select("id").single<{ id: string }>();
+      if (error) throw new Error(`act insert: ${error.code === "23505" ? "already exists" : error.message}`);
+      return data.id;
+    },
+    async actionStatus(id) {
+      const { data, error } = await db().from("actions").select("status").eq("id", id).single<{ status: string }>();
+      if (error) throw new Error(`act action status: ${error.message}`);
+      return data.status;
+    },
+    async markAction(id, patch) {
+      const { error } = await db().from("actions").update(patch).eq("id", id);
+      if (error) throw new Error(`act update ${patch.status}: ${error.message}`);
+    },
+  };
+}

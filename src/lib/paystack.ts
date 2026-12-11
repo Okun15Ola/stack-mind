@@ -19,7 +19,15 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 // correctly. This is the only place the key is read from the environment.
 
 export const LIVE_KEY_ENTRYPOINTS = ["poller", "diagnose-stall", "compare-models", "export-test-set"] as const;
-export type PaystackEntrypoint = (typeof LIVE_KEY_ENTRYPOINTS)[number] | "webhook";
+// "act" is the one entrypoint that can email buyers. Decision (Okunola,
+// 11 December 2026): Kemi runs on her own on the live account, so "act" may
+// read with a live key. It is kept OUT of LIVE_KEY_ENTRYPOINTS on purpose:
+// it needs PAYSTACK_LIVE_READ_ONLY=true like the others, but not
+// OPADA_DRY_RUN=true, because whether it sends is decided by the Mandate
+// (per-rule live_approved_at, enforced in the database) and OPADA_ACT_LIVE,
+// not by the Paystack key. The endpoint allowlist still limits it to GETs.
+export const ACT_ENTRYPOINT = "act" as const;
+export type PaystackEntrypoint = (typeof LIVE_KEY_ENTRYPOINTS)[number] | "webhook" | typeof ACT_ENTRYPOINT;
 
 export const LIVE_KEY_FLAG = "PAYSTACK_LIVE_READ_ONLY";
 export const DRY_RUN_FLAG = "OPADA_DRY_RUN";
@@ -42,6 +50,13 @@ export function paystackKeyFor(
   if (key.startsWith("sk_test_")) return key;
   if (!key.startsWith("sk_live_")) throw new PaystackKeyRefusedError(entrypoint, "PAYSTACK_SECRET_KEY is neither a test nor a live secret key");
 
+  if (entrypoint === ACT_ENTRYPOINT) {
+    if (env[LIVE_KEY_FLAG] !== "true") {
+      throw new PaystackKeyRefusedError(entrypoint, `a live key needs ${LIVE_KEY_FLAG}=true set explicitly`);
+    }
+    log(`[paystack] LIVE secret key in use by act (reads only; sending is gated by the Mandate)`);
+    return key;
+  }
   if (!(LIVE_KEY_ENTRYPOINTS as readonly string[]).includes(entrypoint)) {
     throw new PaystackKeyRefusedError(entrypoint, `a live key is only accepted by the read-only entrypoints (${LIVE_KEY_ENTRYPOINTS.join(", ")})`);
   }

@@ -58,7 +58,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
   - **The metric** is the view `diagnosis_insufficient_evidence_rate`: the share of model diagnoses that couldn't be determined, split by whether the behaviour trail was available.
 - **`diagnoses.confidence` means two different things in one column.** On a reason, it's the model's confidence that the reason is right. On `INSUFFICIENT_EVIDENCE`, it's the model's confidence that the evidence can't separate the reasons. The two numbers are not comparable: never compare, average or threshold them together.
   - **Never show a confidence figure to the merchant on `INSUFFICIENT_EVIDENCE`.** Show the outcome and the gaps only (`merchantView()` in `src/lib/evidence.ts`).
-- **Requirements for the Mandate when it's built** (not before):
+- **Requirements for the Mandate** (built: `src/lib/mandate.ts`, migration 0008; see "Mandate and act stage" below):
   - `INSUFFICIENT_EVIDENCE` maps to no remedy.
   - Every remedy has an owner-set minimum confidence, as a second line of defence behind `INSUFFICIENT_EVIDENCE`. Below it, no action.
   - Ask-once remedies pass `askOnceAllowed()` (see Behaviour trail, provenance). Standing remedies don't need first-hand evidence.
@@ -69,6 +69,18 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 - **No customer PII in prompts, logs or error messages.** Use pseudonymous ids only (stall id, Paystack reference). Never print a buyer's email, phone, name, IP or card details.
 - `src/lib/redact.ts` is the only thing between buyer data and a model prompt. Its checks fail closed; don't loosen them to make an input pass. Fix the input instead.
+
+## Mandate and act stage
+
+- **The owner writes the Mandate; Kemi never does.** `merchant_profile` and `mandate_rules` (migration 0008) are edited only in SQL by Okunola; a merchant's rules live under `supabase/mandates/`. App code only reads them, and `mandateWriteViolations` in `tests/guards.ts` (with negative fixtures) fails on any write.
+- **Choosing the remedy is a lookup, never a judgement.** `decide()` in `src/lib/mandate.ts`: `INSUFFICIENT_EVIDENCE` and unknown outcomes map to nothing; no rule for the reason maps to nothing; a `never` rule for a reason blocks every remedy for it; below the rule's `min_confidence`, nothing; `ask_once` never acts yet (asking the owner isn't built), and needs `askOnceAllowed()` before it ever could.
+- **`runAct()` in `src/lib/act.ts` re-verifies twice:** before diagnosing or deciding, and again immediately before executing. A payment in between resolves the stall and the database cancels the action.
+- **Scope by reference prefix.** The Paystack account is shared by PassMate and ShopCart, so Kemi acts only on stalls whose reference starts with `merchant_profile.reference_prefix`, checked in the query and again in code.
+- **Dry-run is the default at two layers.** Live needs BOTH the rule's `live_approved_at` set by Okunola and `OPADA_ACT_LIVE=true`. `OPADA_DRY_RUN` is not read by the act stage: it belongs to the read-only live-key entrypoints, and the deployed poller needs it set. The database refuses a live action without a signed-off Standing rule (`guard_action_mode`). A dry-run action records exactly what would be sent and ends `skipped` with `result.dry_run = true`.
+- **Decision (Okunola, 11 December 2026): Kemi runs on her own on the live account.** The deployed poller reads live (`PAYSTACK_LIVE_READ_ONLY=true`, `OPADA_DRY_RUN=true` in Vercel), and the `act` entrypoint accepts a live key with `PAYSTACK_LIVE_READ_ONLY=true` alone. `act` is deliberately NOT in `LIVE_KEY_ENTRYPOINTS`: whether it sends is decided by the Mandate and `OPADA_ACT_LIVE`, never by the key. The endpoint allowlist still limits every call to the two GET endpoints, and the live webhook is still never pointed here. PassMate's Standing rules were signed off for live at the same time (`supabase/mandates/passmate.sql`).
+- **Hard limits no rule can lift:** one action per stall per remedy (unique index); the contact cap `CONTACT_CAP` in `src/lib/contact.ts` (a code constant); opted-out buyers (`contact_suppressions`, by email hash, also checked by the database for live actions); sending hours from the merchant profile; stalls between 1 and 48 hours old; `OPADA_ACT_ENABLED=true` as the kill switch.
+- **Only `src/lib/mailer.ts` loads an email transport** (`mailerImportViolations`, with fixtures). Its errors carry the failure class only.
+- **Buyer addresses are never logged or stored in action payloads.** Actions carry the email hash for the cap; the address is read from the stall at send time.
 
 ## Paystack safety
 
@@ -92,7 +104,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
   - **The endpoint allowlist still applies:** even a live key can only reach the allowlisted GET endpoints.
   - **Why `diagnose-stall` is on the list:** the risk a live key carries is moving money or reaching a customer. `diagnose-stall` does neither: it writes only to Opada's own database, and the endpoint allowlist already limits a live key to two GET endpoints. Removing it would cost stored diagnoses on staging day with no reduction in real risk.
   - **An unset `OPADA_DRY_RUN` counts as off.** Only the exact value `true` counts as on. That's deliberate; keep it.
-  - **The live key and both flags go in `.env.local` only, never in Vercel.** The only exception would be a deliberate decision that the deployed poller should read live. That is a separate decision, and **it has not been made.**
+  - **The live key and both flags go in Vercel only by the decision of 11 December 2026** (see "Mandate and act stage"): the deployed poller and act stage read live. Anywhere else, `.env.local` only.
 
 ## Behaviour trail (issue #12)
 
