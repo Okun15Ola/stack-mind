@@ -1,0 +1,54 @@
+# Calls the production Stripe poller (/api/cron/poll-stripe) every 15
+# minutes. Stripe Checkout Sessions only count as stalls once expired (up to
+# 24 hours), so a tighter schedule buys nothing. Reads only, with a restricted
+# key. Set the repository secret STRIPE_POLLER_URL to the route's full https
+# URL; CRON_SECRET is shared with the Paystack poller.
+name: Poll Stripe
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: poll-stripe
+  cancel-in-progress: false
+
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Call poller
+        env:
+          POLLER_URL: ${{ secrets.STRIPE_POLLER_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          # Not switched on yet: no Stripe merchant until the secret is set.
+          if [ -z "$POLLER_URL" ]; then
+            echo "::notice::STRIPE_POLLER_URL is not set; Stripe polling is off"
+            exit 0
+          fi
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::error::Repository secret CRON_SECRET must be set"
+            exit 1
+          fi
+          case "$POLLER_URL" in
+            https://*) ;;
+            *) echo "::error::POLLER_URL must be https"; exit 1 ;;
+          esac
+
+          status=$(curl --silent --show-error --max-time 90 \
+            --output response.json --write-out '%{http_code}' \
+            --header "Authorization: Bearer $CRON_SECRET" \
+            "$POLLER_URL") || { echo "::error::Request to poller failed"; exit 1; }
+
+          echo "HTTP $status"
+          cat response.json 2>/dev/null; echo
+
+          if [ "$status" != "200" ]; then
+            echo "::error::Poller returned HTTP $status"
+            exit 1
+          fi

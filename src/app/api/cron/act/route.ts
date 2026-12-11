@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { runAct } from "@/lib/act";
 import { isAuthorizedCron } from "@/lib/cron-auth";
+import type { ProviderSet } from "@/lib/payment-provider";
 import { paystackKeyFor, paystackProvider } from "@/lib/paystack";
+import { stripeConfigured, stripeKeyFor, stripeProvider } from "@/lib/stripe";
 
 export const maxDuration = 60;
 
@@ -12,17 +14,28 @@ export async function GET(req: Request) {
     return new NextResponse(null, { status: 401 });
   }
 
-  let secretKey: string;
+  let providers: ProviderSet;
   try {
-    // Never accepts a live key: this entrypoint can send to buyers.
-    secretKey = paystackKeyFor("act");
+    // Reads only. Whether anything is sent is the Mandate's call (see
+    // paystackKeyFor in paystack.ts).
+    providers = { paystack: paystackProvider(paystackKeyFor("act")) };
   } catch (err) {
     console.error("[act] refused to start:", err instanceof Error ? err.message : err);
     return new NextResponse(null, { status: 500 });
   }
+  // Stripe joins the run only when its key is configured and accepted. A
+  // Stripe key problem leaves Stripe out of this run (its stalls come back
+  // verify_failed, never acted on) and never stops the Paystack merchant's.
+  if (stripeConfigured()) {
+    try {
+      providers.stripe = stripeProvider(stripeKeyFor("act"));
+    } catch (err) {
+      console.error("[act] Stripe left out of this run:", err instanceof Error ? err.message : err);
+    }
+  }
 
   try {
-    const result = await runAct({ paystack: paystackProvider(secretKey) });
+    const result = await runAct(providers);
     console.log("[act]", JSON.stringify(result));
     return NextResponse.json(result);
   } catch (err) {
