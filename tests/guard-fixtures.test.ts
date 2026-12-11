@@ -23,6 +23,11 @@ import {
   DIAGNOSE_FILE,
   paystackGuardViolations,
   sectionsMissingAvailability,
+  STRIPE_FILE,
+  STRIPE_ENTRYPOINT_FILES,
+  EXPECTED_STRIPE_ALLOWLIST,
+  stripeGuardViolations,
+  stripeEntrypointViolations,
   type SourceFile,
 } from "./guards";
 
@@ -250,5 +255,75 @@ describe("mandate write guard: negative fixtures", () => {
     ["raw SQL", "await sql`update public.mandate_rules set band = 'standing'`;"],
   ] as const) {
     it(label, () => bites(mandateWriteViolations([lib(text)]), label));
+  }
+});
+
+const STRIPE_OK = `
+// stripe-http:begin
+const STRIPE_HOST = "api.stripe.com";
+export async function stripeRequest(key, method, path) { return fetch(\`https://\${STRIPE_HOST}\${path}\`); }
+// stripe-http:end
+export function stripeKeyFor() { return process.env.STRIPE_RESTRICTED_KEY; }
+export const get = (key) => stripeRequest<List<Session>>(key, "GET", "/v1/checkout/sessions");
+`;
+
+describe("Stripe guard: negative fixtures", () => {
+  it("a well-formed client passes (so the fixtures below fail for the right reason)", () => {
+    assert.deepEqual(stripeGuardViolations([{ path: STRIPE_FILE, text: STRIPE_OK }]), []);
+  });
+  const inClient = (extra: string): SourceFile[] => [{ path: STRIPE_FILE, text: STRIPE_OK + extra }];
+  const cases: [string, SourceFile[]][] = [
+    ["markers missing", [{ path: STRIPE_FILE, text: STRIPE_OK.replace("// stripe-http:end", "") }]],
+    ["a second fetch in stripe.ts", inClient("export const x = () => fetch('https://example.com');")],
+    ["a POST through stripeRequest", inClient(`export const r = (k) => stripeRequest(k, "POST", "/v1/refunds");`)],
+    ["a DELETE through stripeRequest", inClient(`export const r = (k) => stripeRequest<X>(k, 'DELETE', "/v1/customers/cus_1");`)],
+    ["a method that isn't a literal", inClient(`export const r = (k, m) => stripeRequest(k, m, "/v1/payment_intents");`)],
+    ["the method on another line", inClient(`export const r = (k) => stripeRequest(\n  k,\n  "GET",\n  "/v1/payment_intents");`)],
+    ["the API host outside stripe-http", inClient(`const u = "https://api.stripe.com/v1/refunds";`)],
+    ["stripeRequest called from another file", [lib(`await stripeRequest(key, "GET", "/v1/payment_intents");`)]],
+    ["the key read in another file", [lib("const k = process.env.STRIPE_RESTRICTED_KEY;")]],
+    ["the key read by bracket in a script", [script(`const k = process.env["STRIPE_RESTRICTED_KEY"];`)]],
+    ["a secret key read anywhere else", [lib("const k = env.STRIPE_SECRET_KEY;")]],
+    ["a direct call to the API host", [lib(`await fetch("https://api.stripe.com/v1/refunds", { method: "POST" });`)]],
+    ["the host split from the path", [script(`const base = "api.stripe.com"; await fetch(\`https://\${base}/v1/charges\`);`)]],
+    ["the Stripe SDK", [lib(`import Stripe from "stripe";`)]],
+    ["the Stripe SDK by require", [script(`const Stripe = require("stripe");`)]],
+    ["the Stripe SDK by dynamic import", [lib(`const { default: Stripe } = await import("stripe");`)]],
+  ];
+  for (const [label, files] of cases) it(label, () => bites(stripeGuardViolations(files), label));
+});
+
+describe("Stripe allowlist: negative fixtures", () => {
+  const ok = EXPECTED_STRIPE_ALLOWLIST.map((e) => ({ method: e.split(" ")[0], name: e.slice(e.indexOf(" ") + 1) }));
+  it("the expected list passes", () => assert.deepEqual(allowlistViolations(ok, EXPECTED_STRIPE_ALLOWLIST), []));
+  for (const [label, entries] of [
+    ["a non-GET entry", [...ok.slice(0, 3), { method: "POST", name: "retrieve payment intent" }]],
+    ["an added read", [...ok, { method: "GET", name: "list charges" }]],
+    ["an added write", [...ok, { method: "POST", name: "create refund" }]],
+    ["an entry removed", ok.slice(1)],
+  ] as const) {
+    it(label, () => bites(allowlistViolations(entries, EXPECTED_STRIPE_ALLOWLIST), label));
+  }
+});
+
+describe("Stripe entrypoints: negative fixtures", () => {
+  const [pollerPath] = Object.keys(STRIPE_ENTRYPOINT_FILES);
+  const actPath = Object.keys(STRIPE_ENTRYPOINT_FILES).find((p) => STRIPE_ENTRYPOINT_FILES[p] === "act")!;
+  it("each entrypoint asking under its own name passes", () => {
+    assert.deepEqual(
+      stripeEntrypointViolations([
+        { path: pollerPath, text: `key = stripeKeyFor("stripe-poller");` },
+        { path: actPath, text: `providers.stripe = stripeProvider(stripeKeyFor("act"));` },
+      ]),
+      [],
+    );
+  });
+  for (const [label, files] of [
+    ["the key asked for outside an entrypoint", [lib(`const k = stripeKeyFor("act");`)]],
+    ["the poller asking as act", [{ path: pollerPath, text: `key = stripeKeyFor("act");` }]],
+    ["a name that isn't a literal", [{ path: pollerPath, text: `key = stripeKeyFor(name);` }]],
+    ["an entrypoint that never asks", [{ path: actPath, text: `const k = "nothing";` }]],
+  ] as [string, SourceFile[]][]) {
+    it(label, () => bites(stripeEntrypointViolations(files), label));
   }
 });

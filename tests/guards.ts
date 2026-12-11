@@ -70,13 +70,98 @@ export function paystackGuardViolations(files: SourceFile[]): string[] {
 
 export const EXPECTED_ALLOWLIST = ["GET list transactions", "GET verify transaction"];
 
-export function allowlistViolations(entries: readonly { method: string; name: string }[]): string[] {
+export function allowlistViolations(
+  entries: readonly { method: string; name: string }[],
+  expected: readonly string[] = EXPECTED_ALLOWLIST,
+): string[] {
   const out: string[] = [];
   const got = entries.map((e) => `${e.method} ${e.name}`);
-  if (JSON.stringify(got) !== JSON.stringify(EXPECTED_ALLOWLIST)) {
-    out.push(`allowlist changed: expected ${JSON.stringify(EXPECTED_ALLOWLIST)}, got ${JSON.stringify(got)}`);
+  if (JSON.stringify(got) !== JSON.stringify(expected)) {
+    out.push(`allowlist changed: expected ${JSON.stringify(expected)}, got ${JSON.stringify(got)}`);
   }
   for (const e of entries) if (e.method !== "GET") out.push(`non-GET allowlist entry: ${e.method} ${e.name}`);
+  return out;
+}
+
+// --- Stripe: every call goes through stripeRequest(), GET only ------------------
+// A Stripe secret key can refund and charge. Opada uses a restricted
+// read-only key, and on top of that: one fetch, inside stripe-http in
+// src/lib/stripe.ts; stripeRequest() only from that file and only with a
+// literal "GET"; no Stripe SDK (it would bypass the allowlist); the key's
+// variable named nowhere else.
+
+export const STRIPE_FILE = join("src", "lib", "stripe.ts");
+const STRIPE_KEY_NAMES = /\bSTRIPE_(?:RESTRICTED|SECRET|API)_KEY\b/;
+
+export function stripeGuardViolations(files: SourceFile[]): string[] {
+  const out: string[] = [];
+  for (const file of files) {
+    const isClient = file.path === STRIPE_FILE;
+    let scanned = file.text;
+    if (isClient) {
+      const outside = withoutBlock(file.text, "stripe-http");
+      if (outside === null) {
+        out.push(`${file.path}: stripe-http:begin/end markers missing`);
+        continue;
+      }
+      scanned = outside;
+      const fetches = (file.text.match(/\bfetch\s*\(/g) ?? []).length;
+      if (fetches !== 1) out.push(`${file.path}: expected exactly one fetch(, found ${fetches}`);
+      out.push(...linesMatching(file, outside, /\bfetch\s*\(/).map((l) => `fetch outside stripeRequest(): ${l}`));
+      // Every call names its method as the literal "GET".
+      const calls = file.text
+        .split("\n")
+        .map((line, i) => ({ line, n: i + 1 }))
+        .filter(({ line }) => /\bstripeRequest\s*(?:<[^()]*>)?\s*\(/.test(line) && !/function\s+stripeRequest\b/.test(line));
+      for (const { line, n } of calls) {
+        const m = line.match(/\bstripeRequest\s*(?:<[^()]*>)?\s*\(\s*\w+\s*,\s*["'`]([A-Za-z]+)["'`]/);
+        if (!m) out.push(`${file.path}:${n}: stripeRequest() must be called with the method as a literal on the same line`);
+        else if (m[1] !== "GET") out.push(`${file.path}:${n}: non-GET Stripe call (${m[1]})`);
+      }
+    } else {
+      out.push(...linesMatching(file, file.text, /\bstripeRequest\b/).map((l) => `stripeRequest() used outside stripe.ts: ${l}`));
+      out.push(...linesMatching(file, file.text, STRIPE_KEY_NAMES).map((l) => `Stripe key read outside stripe.ts: ${l}`));
+    }
+    out.push(...linesMatching(file, scanned, /api\.stripe\.com|stripe\.com\/v1/).map((l) => `Stripe API host outside stripeRequest(): ${l}`));
+    out.push(
+      ...linesMatching(file, file.text, /from\s+["'`]stripe(?:\/[^"'`]*)?["'`]|require\(\s*["'`]stripe["'`]\s*\)|import\(\s*["'`]stripe["'`]\s*\)/).map(
+        (l) => `Stripe SDK imported (bypasses the allowlist): ${l}`,
+      ),
+    );
+  }
+  return out;
+}
+
+export const EXPECTED_STRIPE_ALLOWLIST = [
+  "GET list checkout sessions",
+  "GET retrieve checkout session",
+  "GET list payment intents",
+  "GET retrieve payment intent",
+];
+
+// Which Stripe entrypoint each file is. Only these may call stripeKeyFor(),
+// each only with its own name, as a string literal.
+export const STRIPE_ENTRYPOINT_FILES: Record<string, string> = {
+  [join("src", "app", "api", "cron", "poll-stripe", "route.ts")]: "stripe-poller",
+  [join("src", "app", "api", "cron", "act", "route.ts")]: "act",
+};
+
+export function stripeEntrypointViolations(files: SourceFile[]): string[] {
+  const out: string[] = [];
+  for (const file of files) {
+    const own = STRIPE_ENTRYPOINT_FILES[file.path];
+    const calls = file.text
+      .split("\n")
+      .map((line, i) => ({ line, n: i + 1 }))
+      .filter(({ line }) => /\bstripeKeyFor\s*\(/.test(line) && !/function\s+stripeKeyFor\s*\(/.test(line));
+    for (const { line, n } of calls) {
+      const m = line.match(/\bstripeKeyFor\s*\(\s*["'`]([a-z-]+)["'`]\s*[,)]/);
+      if (!own) out.push(`${file.path}:${n}: stripeKeyFor() called outside a named Stripe entrypoint`);
+      else if (!m) out.push(`${file.path}:${n}: stripeKeyFor() must be called with a string literal`);
+      else if (m[1] !== own) out.push(`${file.path}:${n}: ${file.path} is "${own}" but asks for the Stripe key as "${m[1]}"`);
+    }
+    if (own && calls.length === 0) out.push(`${file.path}: entrypoint "${own}" never calls stripeKeyFor("${own}")`);
+  }
   return out;
 }
 
@@ -227,12 +312,12 @@ export function merchantScopeViolations(files: SourceFile[]): string[] {
 // server_relayed, client or the provider-relayed checkout log; never
 // payment_started or checkout_started, which say nothing about why.
 
-const NEVER_FIRST_HAND = /relayed|client|checkout_log|paystack:log|server_observed:(payment_started|checkout_started)|browser/;
+const NEVER_FIRST_HAND = /relayed|client|checkout_log|paystack:log|stripe:log|server_observed:(payment_started|checkout_started)|browser/;
 
 export function firstHandTableViolations(types: readonly string[], table: Record<string, readonly string[]>): string[] {
   const out: string[] = [];
   for (const t of types) {
-    if (!/^(paystack|server_observed):[a-z_]+$/.test(t)) out.push(`first-hand type "${t}" is neither a Paystack field nor a server_observed event`);
+    if (!/^(paystack|stripe|server_observed):[a-z_]+$/.test(t)) out.push(`first-hand type "${t}" is neither a provider field nor a server_observed event`);
     if (NEVER_FIRST_HAND.test(t)) out.push(`"${t}" can never be first-hand evidence`);
   }
   for (const [reason, list] of Object.entries(table)) {

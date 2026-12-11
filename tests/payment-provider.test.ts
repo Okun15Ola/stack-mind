@@ -113,7 +113,7 @@ describe("providerFor: a stall is only checked against its own provider", () => 
     assert.equal(providerFor({ paystack }, { id: "s", provider: "paystack" }), paystack);
   });
   it("refuses an unknown provider", () => {
-    assert.throws(() => providerFor({ paystack }, { id: "s", provider: "stripe" }), ProviderMismatchError);
+    assert.throws(() => providerFor({ paystack }, { id: "s", provider: "square" }), ProviderMismatchError);
   });
   it("refuses when the run has no provider for the stall", () => {
     assert.throws(() => providerFor({}, { id: "s", provider: "paystack" }), ProviderMismatchError);
