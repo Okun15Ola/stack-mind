@@ -64,7 +64,7 @@ export async function pollStalls(provider: PaymentProvider, merchantId: string, 
       .eq("lock_holder", runId);
 
   try {
-    const to = new Date(now.getTime() - abandonAfter);
+    const to = new Date(now.getTime() - Math.max(abandonAfter, provider.settleDelayMs ?? 0));
     const from = lock.cursor
       ? new Date(new Date(lock.cursor).getTime() - OVERLAP_MS)
       : new Date(to.getTime() - INITIAL_LOOKBACK_MS);
