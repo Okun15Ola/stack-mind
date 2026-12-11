@@ -55,6 +55,9 @@ console.log("SQL for Okunola to run in the Supabase SQL editor:");
 if (args.rotate) {
   console.log(`update public.emitter_keys set public_key_2 = ${sqlText(rawPublic)} where key_id = ${sqlText(keyId)};`);
 } else {
+  // A key belongs to a registered merchant (migration 0009). Registering is
+  // idempotent, so this is safe for a merchant that already exists.
+  console.log(`insert into public.merchants (id) values (${sqlText(args.merchant!)}) on conflict (id) do nothing;`);
   console.log(
     `insert into public.emitter_keys (key_id, merchant_id, emitter_name, environment, public_key_1) values (${[keyId, args.merchant!, args.emitter!, args.env!, rawPublic].map(sqlText).join(", ")});`,
   );
