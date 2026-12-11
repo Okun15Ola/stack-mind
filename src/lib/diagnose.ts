@@ -1,7 +1,6 @@
 import { ModelRefusedError, ModelUnparseableError, getDiagnosisModel, type DiagnosisModel, type ModelRefusal } from "@/lib/diagnosis-model";
 import { RULES_MODEL_ID, classifyGatewayResponse } from "@/lib/gateway-rules";
 import { JOIN_TAIL_MS, selectTrailEvents, trailRefsFromTransaction, trailSources, type TrailSources, type StoredEvent, type TrailRefs, type TrailSelection } from "@/lib/behaviour/trail";
-import { assertSingleMerchant } from "@/lib/behaviour/merchants";
 import { evidenceGaps, type EvidenceGap } from "@/lib/evidence";
 import { firstHandEvidence, type FirstHandType } from "@/lib/first-hand";
 import { isOutcome, type Classification } from "@/lib/reasons";
@@ -42,6 +41,8 @@ function logRefusals(log: (line: string) => void, stallId: string, refusals: Mod
 
 export type StallForDiagnosis = StallForModel & {
   id: string;
+  // Whose stall this is. The behaviour trail joins only this merchant's events.
+  merchant_id: string;
   status: string;
   customer_identifier: string | null;
   // When the transaction was created. Needed to join the behaviour trail.
@@ -71,12 +72,12 @@ export interface DiagnosisStore {
   loadStall(id: string): Promise<StallForDiagnosis>;
   // Also clears any earlier block flag on the stall.
   saveDiagnosis(row: DiagnosisRow): Promise<void>;
-  // Stored behaviour events for these refs, at or before `until`. The join
+  // Stored behaviour events of THIS merchant for these refs, at or before
+  // `until`. Filtered by merchant in the query: refs are random per emitter,
+  // but the merchant filter is what keeps one merchant's trail out of
+  // another's diagnosis (tests/guards.ts, merchantJoinViolations). The join
   // itself (selectTrailEvents) is pure and runs on what this returns.
-  loadBehaviourEvents(refs: TrailRefs, until: Date): Promise<StoredEvent[]>;
-  // How many merchants have emitter keys. The join refuses to run above one
-  // (src/lib/behaviour/merchants.ts).
-  countMerchants(): Promise<number>;
+  loadBehaviourEvents(merchantId: string, refs: TrailRefs, until: Date): Promise<StoredEvent[]>;
   // Marks the stall as blocked from diagnosis. Never changes its status: the
   // stall stays undiagnosed and is never marked resolved. `reason` carries the
   // kind of block and model ids or field paths only, never customer data.
@@ -90,7 +91,7 @@ export function supabaseDiagnosisStore(): DiagnosisStore {
     async loadStall(id) {
       const { data, error } = await supabaseAdmin()
         .from("stalls")
-        .select("id, status, gateway_response, amount, currency, event_type, customer_identifier, stalled_at, payload")
+        .select("id, merchant_id, status, gateway_response, amount, currency, event_type, customer_identifier, stalled_at, payload")
         .eq("id", id)
         .single<StallForDiagnosis>();
       if (error) throw new Error(`diagnose load ${id}: ${error.message}`);
@@ -114,13 +115,7 @@ export function supabaseDiagnosisStore(): DiagnosisStore {
       if (statusError) throw new Error(`diagnose status ${row.stall_id}: ${statusError.message}`);
     },
 
-    async countMerchants() {
-      const { data, error } = await supabaseAdmin().rpc("opada_merchant_count");
-      if (error) throw new Error(`merchant count: ${error.message}`);
-      return typeof data === "number" ? data : Number.NaN;
-    },
-
-    async loadBehaviourEvents(refs, until) {
+    async loadBehaviourEvents(merchantId, refs, until) {
       const db = supabaseAdmin();
       const results: StoredEvent[] = [];
       for (const [column, value] of [
@@ -131,6 +126,7 @@ export function supabaseDiagnosisStore(): DiagnosisStore {
         const { data, error } = await db
           .from("behaviour_events")
           .select("event_id, type, occurred_at, buyer_ref, session_ref, device, properties, source")
+          .eq("merchant_id", merchantId)
           .eq(column, value)
           .lte("occurred_at", until.toISOString())
           .order("occurred_at", { ascending: true })
@@ -173,9 +169,10 @@ async function loadTrail(store: DiagnosisStore, row: StallForDiagnosis): Promise
   if (!refs.buyerRef && !refs.sessionRef) return { kind: "no_ref" };
   const createdAt = row.stalled_at ? new Date(row.stalled_at) : null;
   if (!createdAt || Number.isNaN(createdAt.getTime())) return { kind: "no_events" };
-  // Hard gate: no merchant filter exists yet, so never join with >1 merchant.
-  assertSingleMerchant(await store.countMerchants());
-  const candidates = await store.loadBehaviourEvents(refs, new Date(createdAt.getTime() + JOIN_TAIL_MS));
+  // Only this stall's merchant's events. A stall without a merchant never
+  // joins: a missing filter must fail, never widen to every merchant.
+  if (!row.merchant_id) throw new Error(`stall ${row.id} has no merchant id; refusing to join the behaviour trail`);
+  const candidates = await store.loadBehaviourEvents(row.merchant_id, refs, new Date(createdAt.getTime() + JOIN_TAIL_MS));
   return selectTrailEvents(refs, createdAt, candidates);
 }
 

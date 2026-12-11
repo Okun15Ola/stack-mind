@@ -164,22 +164,61 @@ export function purgeCallViolations(files: SourceFile[]): string[] {
   );
 }
 
-// --- Hard gate: the join checks for a single merchant before loading events ---
+// --- Merchant scope: the trail join and the act stage filter by merchant ------
+// Migration 0009 lifted the single-merchant gate. What replaces it: every
+// query that reads one merchant's data filters by that merchant's id in the
+// query itself. Without the filter, one merchant's behaviour trail would feed
+// another merchant's diagnosis, and one merchant's rules or contact cap would
+// apply to another merchant's buyers.
 
 export const DIAGNOSE_FILE = join("src", "lib", "diagnose.ts");
+export const ACT_FILE = join("src", "lib", "act.ts");
 
-export function merchantGateViolations(files: SourceFile[]): string[] {
-  const file = files.find((f) => f.path === DIAGNOSE_FILE);
-  if (!file) return [`${DIAGNOSE_FILE} not found`];
-  const fnStart = file.text.indexOf("async function loadTrail(");
-  if (fnStart < 0) return [`${DIAGNOSE_FILE}: loadTrail() not found`];
-  const body = file.text.slice(fnStart);
-  const check = body.indexOf("assertSingleMerchant(");
-  const load = body.indexOf(".loadBehaviourEvents(");
-  if (load < 0) return [`${DIAGNOSE_FILE}: loadTrail() never loads events`];
-  if (check < 0) return [`${DIAGNOSE_FILE}: loadTrail() loads events without assertSingleMerchant()`];
-  if (check > load) return [`${DIAGNOSE_FILE}: loadTrail() checks the merchant count only after loading events`];
-  return [];
+// What each file must filter, and how: method name -> the parameter holding
+// the merchant id.
+const MERCHANT_SCOPED: Record<string, Record<string, string>> = {
+  [DIAGNOSE_FILE]: { loadBehaviourEvents: "merchantId" },
+  [ACT_FILE]: { loadRules: "merchantId", candidateStalls: "merchantId", recentContacts: "merchantId" },
+};
+
+// The body of `async name(...)` up to the next method in the same object, or
+// the end of the object.
+function methodBody(text: string, name: string): string | null {
+  const start = text.indexOf(`async ${name}(`);
+  if (start < 0) return null;
+  const rest = text.slice(start + 1);
+  const ends = [rest.indexOf("\n    async "), rest.indexOf("\n  };")].filter((i) => i >= 0);
+  return rest.slice(0, ends.length ? Math.min(...ends) : undefined);
+}
+
+export function merchantScopeViolations(files: SourceFile[]): string[] {
+  const out: string[] = [];
+  for (const [path, methods] of Object.entries(MERCHANT_SCOPED)) {
+    const file = files.find((f) => f.path === path);
+    if (!file) {
+      out.push(`${path} not found`);
+      continue;
+    }
+    for (const [name, param] of Object.entries(methods)) {
+      const body = methodBody(file.text, name);
+      if (body === null) {
+        out.push(`${path}: ${name}() implementation not found`);
+        continue;
+      }
+      if (!body.startsWith(`sync ${name}(${param}`)) out.push(`${path}: ${name}() must take the merchant id (${param}) first`);
+      if (!body.includes(`.eq("merchant_id", ${param})`)) out.push(`${path}: ${name}() queries without .eq("merchant_id", ${param})`);
+    }
+  }
+  // The join passes the STALL's merchant, not anything else.
+  const diag = files.find((f) => f.path === DIAGNOSE_FILE);
+  if (diag) {
+    const fnStart = diag.text.indexOf("async function loadTrail(");
+    if (fnStart < 0) out.push(`${DIAGNOSE_FILE}: loadTrail() not found`);
+    else if (!diag.text.slice(fnStart).includes(".loadBehaviourEvents(row.merchant_id,")) {
+      out.push(`${DIAGNOSE_FILE}: loadTrail() must load events for the stall's merchant (row.merchant_id)`);
+    }
+  }
+  return out;
 }
 
 // --- First-hand table: browser-originated evidence never qualifies -------------

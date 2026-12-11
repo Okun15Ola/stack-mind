@@ -1,13 +1,14 @@
 // npm run poll -- <ref>: ingest one transaction on demand.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import type { StallRow } from "@/lib/paystack";
+import type { StallInsert } from "@/lib/poller";
 import { ingestOne } from "@/lib/poller";
 import { ENTRYPOINT_FILES, entrypointNamingViolations, readTree } from "./guards";
 
 const KEY = "sk_test_pollkey123";
 const NOW = new Date("2026-11-02T12:00:00Z");
 const REF = "T598207129649126";
+const MERCHANT = "okunola";
 
 const realFetch = globalThis.fetch;
 let calls: { url: URL; method: string | undefined }[] = [];
@@ -32,8 +33,8 @@ const abandoned = {
 };
 
 function memoryStalls() {
-  const rows: StallRow[] = [];
-  const insert = async (batch: StallRow[]) => {
+  const rows: StallInsert[] = [];
+  const insert = async (batch: StallInsert[]) => {
     let n = 0;
     for (const r of batch) {
       if (rows.some((x) => x.paystack_reference === r.paystack_reference)) continue;
@@ -49,12 +50,13 @@ describe("ingestOne", () => {
   it("ingests an abandoned transaction once, from one allowlisted GET, and is a no-op on repeat", async () => {
     paystackReturns(abandoned);
     const { rows, insert } = memoryStalls();
-    const first = await ingestOne(KEY, REF, NOW, insert);
-    const again = await ingestOne(KEY, REF, NOW, insert);
+    const first = await ingestOne(KEY, MERCHANT, REF, NOW, insert);
+    const again = await ingestOne(KEY, MERCHANT, REF, NOW, insert);
     assert.deepEqual(first, { reference: REF, paystackStatus: "abandoned", outcome: "inserted" });
     assert.deepEqual(again, { reference: REF, paystackStatus: "abandoned", outcome: "already_present" });
     assert.equal(rows.length, 1);
     assert.equal(rows[0].source, "poll");
+    assert.equal(rows[0].merchant_id, MERCHANT);
     assert.equal(rows[0].gateway_response, "The transaction was not completed");
     assert.equal(calls.length, 2);
     for (const c of calls) {
@@ -65,7 +67,7 @@ describe("ingestOne", () => {
 
   it("the result carries only reference, status and outcome: no customer data", async () => {
     paystackReturns(abandoned);
-    const r = await ingestOne(KEY, REF, NOW, memoryStalls().insert);
+    const r = await ingestOne(KEY, MERCHANT, REF, NOW, memoryStalls().insert);
     assert.deepEqual(Object.keys(r).sort(), ["outcome", "paystackStatus", "reference"]);
     assert.ok(!JSON.stringify(r).includes("example.com"));
   });
@@ -79,7 +81,7 @@ describe("ingestOne", () => {
     it(`${why}: nothing is written`, async () => {
       paystackReturns(tx);
       const { rows, insert } = memoryStalls();
-      const r = await ingestOne(KEY, REF, NOW, insert);
+      const r = await ingestOne(KEY, MERCHANT, REF, NOW, insert);
       assert.equal(r.outcome, "not_a_stall");
       assert.equal(r.why, why);
       assert.equal(rows.length, 0);

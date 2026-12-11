@@ -21,6 +21,7 @@ const customer = {
 
 const realFailed: StallForDiagnosis = {
   id: "stall-failed",
+  merchant_id: "okunola",
   status: "new",
   gateway_response: "Declined",
   amount: 100000,
@@ -32,6 +33,7 @@ const realFailed: StallForDiagnosis = {
 
 const realAbandoned: StallForDiagnosis = {
   id: "stall-abandoned",
+  merchant_id: "okunola",
   status: "new",
   gateway_response: "Transaction declined. Please use the test card.",
   amount: 100000,
@@ -62,7 +64,6 @@ function memoryStore(rows: StallForDiagnosis[]) {
   const flags: { stallId: string; reason: string }[] = [];
   const store: DiagnosisStore = {
     loadBehaviourEvents: async () => [],
-    countMerchants: async () => 1,
     async flagBlocked(stallId, reason) {
       flags.push({ stallId, reason });
     },
@@ -130,6 +131,7 @@ describe("gateway_response rules", () => {
 describe("model path", () => {
   const noSignal: StallForDiagnosis = {
     id: "stall-quiet",
+    merchant_id: "okunola",
     status: "new",
     gateway_response: "The transaction was not completed",
     amount: 250000,
@@ -351,7 +353,6 @@ describe("guards", () => {
   it("surfaces the database guard's refusal", async () => {
     const store: DiagnosisStore = {
       loadBehaviourEvents: async () => [],
-    countMerchants: async () => 1,
       flagBlocked: async () => {},
       loadStall: async () => realFailed,
       saveDiagnosis: async () => {

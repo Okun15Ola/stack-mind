@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { isAuthorizedCron } from "@/lib/cron-auth";
+import { paystackMerchantId } from "@/lib/merchant";
 import { paystackKeyFor } from "@/lib/paystack";
 import { pollPaystack } from "@/lib/poller";
 import { retentionStatus, supabaseRetentionCheck } from "@/lib/behaviour/retention";
@@ -12,15 +13,17 @@ export async function GET(req: Request) {
   }
 
   let secretKey: string;
+  let merchantId: string;
   try {
     secretKey = paystackKeyFor("poller");
+    merchantId = paystackMerchantId();
   } catch (err) {
     console.error("[poll-paystack] refused to start:", err instanceof Error ? err.message : err);
     return new NextResponse(null, { status: 500 });
   }
 
   try {
-    const result = await pollPaystack(secretKey);
+    const result = await pollPaystack(secretKey, merchantId);
     // Retention runs in pg_cron, not here; this only checks it is running.
     const retention = await checkRetention();
     console.log("[poll-paystack]", JSON.stringify({ ...result, retention }));

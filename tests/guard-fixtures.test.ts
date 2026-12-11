@@ -15,7 +15,8 @@ import {
   purgeCallViolations,
   firstHandTableViolations,
   provenanceVetoViolations,
-  merchantGateViolations,
+  merchantScopeViolations,
+  ACT_FILE,
   mailerImportViolations,
   mandateWriteViolations,
   MAILER_FILE,
@@ -135,18 +136,53 @@ describe("retention guard: negative fixtures", () => {
   }
 });
 
-describe("merchant gate guard: negative fixtures", () => {
-  const diag = (body: string): SourceFile => ({ path: DIAGNOSE_FILE, text: `async function loadTrail(store, row) {\n${body}\n}` });
-  it("checking before loading passes", () => {
-    assert.deepEqual(merchantGateViolations([diag("assertSingleMerchant(await store.countMerchants());\nawait store.loadBehaviourEvents(refs, until);")]), []);
+describe("merchant scope guard: negative fixtures", () => {
+  const DIAG_OK = `
+async function loadTrail(store, row) {
+  const candidates = await store.loadBehaviourEvents(row.merchant_id, refs, until);
+}
+export function supabaseDiagnosisStore() {
+  return {
+    async loadBehaviourEvents(merchantId, refs, until) {
+      await db.from("behaviour_events").select("*").eq("merchant_id", merchantId).eq(column, value);
+    },
+  };
+}`;
+  const ACT_OK = `
+export function supabaseActStore() {
+  return {
+    async loadRules(merchantId) {
+      await db().from("mandate_rules").select("id").eq("merchant_id", merchantId);
+    },
+    async candidateStalls(merchantId, prefix, from, to, limit) {
+      await db().from("stalls").select("id").eq("merchant_id", merchantId).like("paystack_reference", prefix);
+    },
+    async recentContacts(merchantId, hash, since, mode) {
+      await db().from("actions").select("id").eq("merchant_id", merchantId).eq("customer_hash", hash);
+    },
+  };
+}`;
+  const files = (diag: string, act: string): SourceFile[] => [
+    { path: DIAGNOSE_FILE, text: diag },
+    { path: ACT_FILE, text: act },
+  ];
+  it("both files filtering by merchant pass", () => {
+    assert.deepEqual(merchantScopeViolations(files(DIAG_OK, ACT_OK)), []);
   });
-  for (const [label, body] of [
-    ["the check removed", "await store.loadBehaviourEvents(refs, until);"],
-    ["the check moved after loading", "await store.loadBehaviourEvents(refs, until);\nassertSingleMerchant(await store.countMerchants());"],
+  for (const [label, diag, act] of [
+    ["the trail query without the merchant filter", DIAG_OK.replace(`.eq("merchant_id", merchantId)`, ""), ACT_OK],
+    ["the trail query filtering on a literal merchant", DIAG_OK.replace(`.eq("merchant_id", merchantId)`, `.eq("merchant_id", "okunola")`), ACT_OK],
+    ["the join passing something other than the stall's merchant", DIAG_OK.replace("loadBehaviourEvents(row.merchant_id,", "loadBehaviourEvents(firstMerchant,"), ACT_OK],
+    ["loadTrail gone", DIAG_OK.replace("async function loadTrail(", "async function joinTrail("), ACT_OK],
+    ["the trail loader gone", DIAG_OK.replace("async loadBehaviourEvents(", "async loadEvents("), ACT_OK],
+    ["rules for every merchant", DIAG_OK, ACT_OK.replace(`.select("id").eq("merchant_id", merchantId);\n    },\n    async candidateStalls`, `.select("id");\n    },\n    async candidateStalls`)],
+    ["candidate stalls for every merchant", DIAG_OK, ACT_OK.replace(`.eq("merchant_id", merchantId).like(`, `.like(`)],
+    ["a contact cap across every merchant", DIAG_OK, ACT_OK.replace(`.eq("merchant_id", merchantId).eq("customer_hash", hash)`, `.eq("customer_hash", hash)`)],
+    ["a method that doesn't take the merchant first", DIAG_OK, ACT_OK.replace("async recentContacts(merchantId, hash", "async recentContacts(hash, merchantId")],
   ] as const) {
-    it(label, () => bites(merchantGateViolations([diag(body)]), label));
+    it(label, () => bites(merchantScopeViolations(files(diag, act)), label));
   }
-  it("loadTrail renamed or gone", () => bites(merchantGateViolations([{ path: DIAGNOSE_FILE, text: "export {}" }]), "no loadTrail"));
+  it("a file missing", () => bites(merchantScopeViolations([{ path: DIAGNOSE_FILE, text: DIAG_OK }]), "act.ts missing"));
 });
 
 describe("first-hand table guard: negative fixtures", () => {
