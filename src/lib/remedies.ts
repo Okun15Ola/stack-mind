@@ -16,6 +16,19 @@ export type MerchantProfile = {
   quiet_end_hour: number;
   quiet_start_hour: number;
   timezone: string;
+  // Optional per-merchant branding (migration 0012). Null keeps the defaults
+  // PassMate has always had. A merchant whose buyers must only ever see the
+  // merchant (Wings Chess) sets all three before any rule goes live.
+  //   mail_from: the From address (a domain the SMTP provider is verified
+  //     for); null uses OPADA_MAIL_FROM.
+  //   unsubscribe_base_url: the https origin the unsubscribe link is on;
+  //     null uses OPADA_PUBLIC_URL. The merchant's site must forward
+  //     /api/v1/unsubscribe to Opada.
+  //   retry_note: replaces the retry email's second paragraph, which by
+  //     default names card, transfer and USSD (Paystack's methods).
+  mail_from?: string | null;
+  unsubscribe_base_url?: string | null;
+  retry_note?: string | null;
 };
 
 export type RemedyEmail = {
@@ -36,7 +49,12 @@ function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
 
-function body(remedy: RemedyType, merchant: string, amount: string | null): { subject: string; lines: string[]; button: string } {
+function body(
+  remedy: RemedyType,
+  merchant: string,
+  amount: string | null,
+  retryNote: string | null,
+): { subject: string; lines: string[]; button: string } {
   const what = amount ? `your ${amount} payment to ${merchant}` : `your payment to ${merchant}`;
   switch (remedy) {
     case "email_transfer_option":
@@ -53,7 +71,7 @@ function body(remedy: RemedyType, merchant: string, amount: string | null): { su
         subject: `Your ${merchant} payment`,
         lines: [
           `You started ${what} but it didn't finish.`,
-          `No rush. The link below takes you straight back whenever you're ready, and you can pay by card, transfer or USSD.`,
+          retryNote ?? `No rush. The link below takes you straight back whenever you're ready, and you can pay by card, transfer or USSD.`,
         ],
         button: "Finish my payment",
       };
@@ -62,12 +80,13 @@ function body(remedy: RemedyType, merchant: string, amount: string | null): { su
 
 export function renderRemedy(
   remedy: RemedyType,
-  profile: Pick<MerchantProfile, "display_name" | "sender_name" | "retry_url">,
+  profile: Pick<MerchantProfile, "display_name" | "sender_name" | "retry_url" | "retry_note">,
   stall: { amount: number | null; currency: string | null },
   unsubscribeUrl: string,
 ): RemedyEmail {
   const amount = formatAmount(stall.amount, stall.currency);
-  const { subject, lines, button } = body(remedy, profile.display_name, amount);
+  const note = profile.retry_note?.trim() || null;
+  const { subject, lines, button } = body(remedy, profile.display_name, amount, note);
   const link = profile.retry_url;
   const sign = profile.sender_name;
   const stop = "Don't want these emails? Unsubscribe";
