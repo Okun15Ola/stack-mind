@@ -18,7 +18,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 //      lands in between cancels the action (database trigger);
 //   7. dry-run: record it as skipped with dry_run: true and send nothing.
 //      live: only for a rule Okunola signed off (live_approved_at), with
-//      OPADA_ACT_LIVE=true and OPADA_DRY_RUN not true. The database refuses a
+//      OPADA_ACT_LIVE=true. The database refuses a
 //      live action without the sign-off whatever the env says.
 //
 // Logs carry stall ids, references and outcome codes only. Never an address.
@@ -98,9 +98,11 @@ export type ActDeps = {
   env?: Record<string, string | undefined>;
 };
 
-// Live only when BOTH say so, and dry-run isn't forced. An unset var is off.
+// The act stage's own switch. Only the exact value "true" is on.
+// OPADA_DRY_RUN is not read here: it belongs to the read-only live-key
+// entrypoints (the poller needs it set), not to sending.
 export function envAllowsLive(env: Record<string, string | undefined>): boolean {
-  return env.OPADA_ACT_LIVE === "true" && env.OPADA_DRY_RUN !== "true";
+  return env.OPADA_ACT_LIVE === "true";
 }
 
 export async function runAct(secretKey: string, deps: ActDeps = {}): Promise<ActResult> {

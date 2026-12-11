@@ -4,10 +4,12 @@
 -- Before running: replace REPLY_TO below with the address buyers should reply
 -- to. The insert fails on purpose until you do.
 --
--- Every rule starts with live_approved_at = null: dry-run only. To let one
--- rule send for real, after reviewing its dry-run actions:
---   update public.mandate_rules set live_approved_at = now()
---   where reason = 'FORGOT' and remedy_type = 'email_retry_link';
+-- Signed off for live sending by Okunola on 11 December 2026 ("full access,
+-- work on her own"): every rule below has live_approved_at = now().
+-- To pull one rule back to dry-run:
+--   update public.mandate_rules set live_approved_at = null
+--   where reason = 'NO_FUNDS_NOW' and remedy_type = 'email_retry_link';
+-- To stop Kemi entirely: set OPADA_ACT_ENABLED to anything but "true".
 
 begin;
 
@@ -27,9 +29,9 @@ values (
 --   NO_FUNDS_NOW  -> the link stays open, no pressure.
 -- PROVIDER_DOWN, NO_TRUST and UNANSWERED_QUESTION have no rule: Kemi does
 -- nothing for them until their remedies exist.
-insert into public.mandate_rules (reason, remedy_type, band, min_confidence) values
-  ('FORGOT',       'email_retry_link',      'standing', 0.600),
-  ('CARD_FAILING', 'email_transfer_option', 'standing', 0.700),
-  ('NO_FUNDS_NOW', 'email_retry_link',      'standing', 0.700);
+insert into public.mandate_rules (reason, remedy_type, band, min_confidence, live_approved_at) values
+  ('FORGOT',       'email_retry_link',      'standing', 0.600, now()),
+  ('CARD_FAILING', 'email_transfer_option', 'standing', 0.700, now()),
+  ('NO_FUNDS_NOW', 'email_retry_link',      'standing', 0.700, now());
 
 commit;

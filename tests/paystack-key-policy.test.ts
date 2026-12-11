@@ -75,3 +75,22 @@ describe("guards on the real tree", () => {
     assert.deepEqual(entrypointNamingViolations(readTree("src", "scripts")), []);
   });
 });
+
+describe("act entrypoint and the live key", () => {
+  const LIVE_KEY = "sk_live_" + "a".repeat(40);
+  it("refuses a live key without PAYSTACK_LIVE_READ_ONLY=true", () => {
+    assert.throws(() => paystackKeyFor("act", { PAYSTACK_SECRET_KEY: LIVE_KEY }, () => {}), PaystackKeyRefusedError);
+    assert.throws(() => paystackKeyFor("act", { PAYSTACK_SECRET_KEY: LIVE_KEY, [LIVE_KEY_FLAG]: "1" }, () => {}), PaystackKeyRefusedError);
+  });
+  it("accepts it with the flag, without needing OPADA_DRY_RUN, and logs it", () => {
+    const lines: string[] = [];
+    assert.equal(paystackKeyFor("act", { PAYSTACK_SECRET_KEY: LIVE_KEY, [LIVE_KEY_FLAG]: "true" }, (l) => lines.push(l)), LIVE_KEY);
+    assert.match(lines[0], /LIVE secret key in use by act/);
+  });
+  it("is not one of the read-only staging entrypoints", () => {
+    assert.ok(!(LIVE_KEY_ENTRYPOINTS as readonly string[]).includes("act"));
+  });
+  it("the webhook still never takes a live key", () => {
+    assert.throws(() => paystackKeyFor("webhook", { PAYSTACK_SECRET_KEY: LIVE_KEY, [LIVE_KEY_FLAG]: "true", [DRY_RUN_FLAG]: "true" }, () => {}), PaystackKeyRefusedError);
+  });
+});

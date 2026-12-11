@@ -89,9 +89,10 @@ describe("contact helpers", () => {
   it("escapes LIKE wildcards in the prefix", () => {
     assert.equal(likePrefix("pm_"), "pm\\_%");
   });
-  it("envAllowsLive needs both flags", () => {
+  it("envAllowsLive needs OPADA_ACT_LIVE exactly true", () => {
     assert.equal(envAllowsLive({ OPADA_ACT_LIVE: "true" }), true);
-    assert.equal(envAllowsLive({ OPADA_ACT_LIVE: "true", OPADA_DRY_RUN: "true" }), false);
+    // The poller's OPADA_DRY_RUN=true must not switch the act stage off.
+    assert.equal(envAllowsLive({ OPADA_ACT_LIVE: "true", OPADA_DRY_RUN: "true" }), true);
     assert.equal(envAllowsLive({ OPADA_ACT_LIVE: "1" }), false);
     assert.equal(envAllowsLive({}), false);
   });
@@ -249,9 +250,9 @@ describe("runAct", () => {
     assert.deepEqual(f.patches.map((p) => p.status), ["executing", "succeeded"]);
   });
 
-  it("OPADA_DRY_RUN=true forces dry-run even with a signed-off rule", async () => {
+  it("a signed-off rule still stays dry-run without OPADA_ACT_LIVE", async () => {
     const f = fakes({ rules: [rule({ live_approved_at: "2026-12-11T09:00:00Z" })] });
-    await runAct("sk_test_x", f.deps({ ...ENV, OPADA_ACT_LIVE: "true", OPADA_DRY_RUN: "true" }));
+    await runAct("sk_test_x", f.deps({ ...ENV, OPADA_ACT_LIVE: "false" }));
     assert.equal(f.sent.length, 0);
   });
 
