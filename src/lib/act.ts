@@ -224,7 +224,7 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
     const since = new Date(now().getTime() - CONTACT_CAP.windowDays * 86_400_000);
     if ((await store.recentContacts(profile.merchant_id, hash, since, mode)) >= CONTACT_CAP.messages) return "contact_cap";
 
-    const unsub = unsubscribeUrl(hash, env);
+    const unsub = unsubscribeUrl(hash, env, profile.unsubscribe_base_url ?? null);
     const email_ = renderRemedy(rule.remedy_type, profile, stall, unsub);
 
     const actionId = await store.insertAction({
@@ -260,6 +260,7 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
       const sent = await getMailer().send({
         to: email,
         fromName: profile.sender_name,
+        fromAddress: profile.mail_from ?? null,
         replyTo: profile.reply_to,
         subject: email_.subject,
         text: email_.text,
@@ -290,7 +291,9 @@ export function supabaseActStore(): ActStore {
     async loadProfiles() {
       const { data, error } = await db()
         .from("merchant_profile")
-        .select("merchant_id, display_name, sender_name, reply_to, reference_prefix, retry_url, quiet_end_hour, quiet_start_hour, timezone")
+        .select(
+          "merchant_id, display_name, sender_name, reply_to, reference_prefix, retry_url, quiet_end_hour, quiet_start_hour, timezone, mail_from, unsubscribe_base_url, retry_note",
+        )
         .order("merchant_id", { ascending: true });
       if (error) throw new Error(`act profiles: ${error.message}`);
       return (data ?? []) as MerchantProfile[];

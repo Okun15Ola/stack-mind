@@ -49,9 +49,16 @@ export function verifyUnsubscribeToken(token: string | null, env: Record<string,
   return expected.length === given.length && timingSafeEqual(expected, given) ? m[1] : null;
 }
 
-export function unsubscribeUrl(hash: string, env: Record<string, string | undefined> = process.env): string {
-  const base = env.OPADA_PUBLIC_URL?.replace(/\/+$/, "");
-  if (!base || !base.startsWith("https://")) throw new Error("OPADA_PUBLIC_URL must be set to Opada's https address");
+// `merchantBase`: the merchant's own https origin, when its site forwards
+// /api/v1/unsubscribe to Opada (merchant_profile.unsubscribe_base_url), so
+// the buyer only ever sees the merchant's domain.
+export function unsubscribeUrl(
+  hash: string,
+  env: Record<string, string | undefined> = process.env,
+  merchantBase: string | null = null,
+): string {
+  const base = (merchantBase || env.OPADA_PUBLIC_URL)?.replace(/\/+$/, "");
+  if (!base || !base.startsWith("https://")) throw new Error("OPADA_PUBLIC_URL (or the merchant's unsubscribe_base_url) must be an https address");
   return `${base}/api/v1/unsubscribe?t=${encodeURIComponent(unsubscribeToken(hash, env))}`;
 }
 

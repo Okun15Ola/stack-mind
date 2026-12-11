@@ -8,6 +8,8 @@ import nodemailer from "nodemailer";
 export type OutgoingEmail = {
   to: string;
   fromName: string;
+  // The merchant's own From address, when it has one; else OPADA_MAIL_FROM.
+  fromAddress?: string | null;
   replyTo: string;
   subject: string;
   text: string;
@@ -36,7 +38,7 @@ export function smtpMailer(env: Record<string, string | undefined> = process.env
     async send(email) {
       try {
         const info = await transport.sendMail({
-          from: { name: email.fromName, address: from },
+          from: { name: email.fromName, address: email.fromAddress || from },
           to: email.to,
           replyTo: email.replyTo,
           subject: email.subject,

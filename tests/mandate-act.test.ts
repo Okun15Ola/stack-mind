@@ -254,7 +254,35 @@ describe("runAct", () => {
     assert.equal(r.ran && r.outcomes.pm_abc, "sent");
     assert.equal(f.sent.length, 1);
     assert.equal(f.sent[0].to, "buyer@example.com");
+    // No branding set: exactly what PassMate always had.
+    assert.equal(f.sent[0].fromAddress, null);
+    assert.ok(f.sent[0].unsubscribeUrl.startsWith("https://opada.example/api/v1/unsubscribe?t="));
+    assert.match(f.sent[0].text, /card, transfer or USSD/);
     assert.deepEqual(f.patches.map((p) => p.status), ["executing", "succeeded"]);
+  });
+
+  it("a branded merchant's email shows only the merchant: From, unsubscribe link and copy", async () => {
+    const branded: MerchantProfile = {
+      ...PROFILE,
+      display_name: "Wings Chess",
+      sender_name: "Wings Chess",
+      reply_to: "hello@wingschess.com",
+      retry_url: "https://wingschess.com/pricing",
+      mail_from: "hello@wingschess.com",
+      unsubscribe_base_url: "https://wingschess.com",
+      retry_note: "No rush. The link below takes you straight back to Premium whenever you're ready.",
+    };
+    const f = fakes({ profiles: [branded], rules: [rule({ live_approved_at: "2026-12-11T09:00:00Z" })] });
+    await runAct(NO_PROVIDERS, f.deps({ ...ENV, OPADA_ACT_LIVE: "true" }));
+    assert.equal(f.sent.length, 1);
+    const e = f.sent[0];
+    assert.equal(e.fromAddress, "hello@wingschess.com");
+    assert.ok(e.unsubscribeUrl.startsWith("https://wingschess.com/api/v1/unsubscribe?t="));
+    for (const part of [e.subject, e.text, e.html, e.fromName, e.replyTo, e.unsubscribeUrl]) {
+      assert.doesNotMatch(part, /opada/i);
+      assert.doesNotMatch(part, /USSD|transfer/i);
+    }
+    assert.match(e.text, /straight back to Premium/);
   });
 
   it("a signed-off rule still stays dry-run without OPADA_ACT_LIVE", async () => {
