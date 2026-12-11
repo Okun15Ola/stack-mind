@@ -115,6 +115,40 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
   - **An unset `OPADA_DRY_RUN` counts as off.** Only the exact value `true` counts as on. That's deliberate; keep it.
   - **The live key and both flags go in Vercel only by the decision of 11 December 2026** (see "Mandate and act stage"): the deployed poller and act stage read live. Anywhere else, `.env.local` only.
 
+## Stripe safety (Wings Chess)
+
+- **A restricted key only.** `stripeKeyFor()` in `src/lib/stripe.ts` reads `STRIPE_RESTRICTED_KEY` and refuses any standard secret key (`sk_…`) outright: a secret key can refund, cancel and charge. The restricted key has **Read** on **Checkout Sessions** and **PaymentIntents**, and nothing else.
+- **Live (`rk_live_…`) needs `STRIPE_LIVE_READ_ONLY=true`**, and the poller also needs `OPADA_DRY_RUN=true`, as for Paystack. `act` reads without `OPADA_DRY_RUN`, because sending is gated by the Mandate.
+- **Every Stripe call goes through `stripeRequest()`** and `STRIPE_ALLOWLIST`, which is GET only:
+  - `/v1/checkout/sessions` and `/v1/checkout/sessions/:id`;
+  - `/v1/payment_intents` and `/v1/payment_intents/:id`.
+- **The API version is pinned per request** (`STRIPE_API_VERSION`). Redirects are refused. On an HTTP error Opada keeps the status and error type, never Stripe's message, because that can echo an email.
+- **`tests/guards.ts` fails** on any of these:
+  - a second `fetch` in `stripe.ts`;
+  - a `stripeRequest()` call that isn't a literal `"GET"`, or that is outside `stripe.ts`;
+  - the Stripe API host anywhere else;
+  - the Stripe SDK;
+  - a `STRIPE_*_KEY` name outside `stripe.ts`;
+  - a Stripe allowlist entry that isn't GET, or that wasn't expected;
+  - `stripeKeyFor()` outside the named entrypoints (`stripe-poller`, `act`).
+
+  Negative fixtures prove each one bites.
+- **Poll only. There is no Stripe webhook**, and none gets added without Okunola's sign-off.
+- **What a Stripe stall is:**
+  - a Checkout Session that **expired** unpaid;
+  - a PaymentIntent in `requires_payment_method` with a `last_payment_error`.
+- **The PaymentIntent case has two exclusions:**
+  - **one with an `invoice`**, because Stripe's Smart Retries and failed-payment emails already chase subscription charges (the double-contact rule);
+  - **one a Checkout Session owns**, because that session is the stall.
+- **The poller lags by `SESSION_SETTLE_MS`** (24 h 5 min), because a session can stay open for 24 hours and a session judged too early would be passed by the cursor for good.
+- **Re-verify resolves a buyer who came back:**
+  - a session that has completed since;
+  - any completed session in the same mode by the same customer or email since the stall;
+  - for a PaymentIntent, a later succeeded or processing one for the same amount and currency.
+
+  With no customer or email it throws, and Kemi doesn't act.
+- **Stripe has its own rules (`src/lib/stripe-rules.ts`) and prompt (`STRIPE_SYSTEM_PROMPT`).** Codes go in the rules only if each names one reason. Paystack's prompt and model input are unchanged: an input without `provider` is a Paystack input.
+
 ## Behaviour trail (issue #12)
 
 - **The emitting apps send events; Opada only receives.** Opada never reads ShopCart's or PassMate's databases and pulls in none of their code. The contract is issue #12, and the emitter-side guide is `docs/behaviour-trail-integration.md`.
@@ -133,6 +167,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
   - **Standing** actions may run on browser-originated evidence.
   - **Ask-once** actions require at least one first-hand fact listed for the reason being acted on in `FIRST_HAND_FOR_REASON`. First-hand means a Paystack field Opada fetched itself, or a `server_observed` event. Browser-originated evidence (`server_relayed`, `client`, the provider-relayed checkout log) never qualifies alone.
   - A first-hand fact that doesn't bear on the reason doesn't count: a `server_observed` `payment_started` proves the buyer started paying, not that they distrusted the merchant, so `NO_TRUST` and `FORGOT` list nothing.
+  - **Stripe's failure code (`stripe:decline_code`) follows the same rule:** first-hand only when `src/lib/stripe-rules.ts` matched that same reason. `generic_decline` and friends go to the model and never count.
   - **Paystack's `gateway_response` counts as first-hand for a gateway reason ONLY when the deterministic gateway rules matched that same reason** (decided 3 November 2026). The looser version, which counted any non-empty `gateway_response`, turns the gate into a tautology. If the model says `CARD_FAILING` and the text reads "The transaction was not completed", that text says nothing about a card, so the gate would just rubber-stamp the model's guess. First-hand evidence means something only if it corroborates the reason independently. On the model path, the rules have by definition matched nothing, so `gateway_response` is never first-hand there.
     - Cost when decided: zero. On both real declines the rules matched `CARD_FAILING`, so the gate still opens. On the ambiguous cases the rules return nothing and the diagnosis was `INSUFFICIENT_EVIDENCE` anyway, so nothing would have acted.
     - **This makes the gateway rules classifier (`src/lib/gateway-rules.ts`) a safety component, not just a cheap first pass.** Never remove it as redundant with the model, even if the model gets the same answers. Without it, no gateway reason can pass Ask-once.
@@ -153,18 +188,16 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
   - **Registering a merchant** is SQL Okunola runs: insert into `public.merchants` first, then its emitter key, profile and rules.
 - **What a forged event buys an attacker:** a polluted trail, so a wrong diagnosis and possibly a wrong message to a real buyer. Not money.
 
-## Payment providers: direction, not yet built
+## Payment providers
 
-Opada will integrate with three of Okunola's products:
+The `PaymentProvider` seam exists (see "Payment providers" under the pipeline rules). Paystack (PassMate) and Stripe (Wings Chess) implement it. Opada will also integrate with:
 
 - **PassMate and ShopCart**, both on the **same** Paystack account. One Paystack connection covers both.
 - **finalyear.ng**, which runs on **Bachs**, not Paystack.
 
-None of this is implemented, apart from the behaviour-trail ingest above. Don't pull in ShopCart, PassMate or finalyear.ng code, schema or types.
+Don't pull in ShopCart, PassMate, Wings Chess or finalyear.ng code, schema or types.
 
-The decision so far:
-
-- A later PR introduces a **`PaymentProvider` seam**, the same shape as `DiagnosisModel`: one interface covering *list stalls*, *verify a reference*, and *return the raw failure reason*. Paystack implements it. Bachs implements it only if and when finalyear.ng is in scope.
+- **Bachs** implements the seam only if and when finalyear.ng is in scope.
 - **Don't genericise anything beyond that interface.** `src/lib/gateway-rules.ts` stays Paystack-specific and keeps its name. Bachs, if it happens, gets its own rules file with its own strings.
 - **The abandoned-vs-failed finding is Paystack behaviour.** Don't assume another provider mislabels declines the same way, or that its failure text means what Paystack's does.
 
