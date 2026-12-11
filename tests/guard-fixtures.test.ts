@@ -16,6 +16,9 @@ import {
   firstHandTableViolations,
   provenanceVetoViolations,
   merchantGateViolations,
+  mailerImportViolations,
+  mandateWriteViolations,
+  MAILER_FILE,
   DIAGNOSE_FILE,
   paystackGuardViolations,
   sectionsMissingAvailability,
@@ -180,5 +183,36 @@ describe("guard fixtures: provenance is never a diagnosis veto", () => {
     ["only client evidence means IE", "If only client events point to a reason, answer INSUFFICIENT_EVIDENCE."],
   ] as const) {
     it(label, () => bites(provenanceVetoViolations({ fixture: text }), label));
+  }
+});
+
+describe("mailer guard: negative fixtures", () => {
+  it("nodemailer inside mailer.ts passes", () => {
+    assert.deepEqual(mailerImportViolations([{ path: MAILER_FILE, text: `import nodemailer from "nodemailer";` }]), []);
+  });
+  for (const [label, text] of [
+    ["nodemailer imported in another lib file", `import nodemailer from "nodemailer";`],
+    ["a different provider required elsewhere", `const sg = require('@sendgrid/mail');`],
+    ["a dynamic import", "const m = await import(`nodemailer`);"],
+  ] as const) {
+    it(label, () => bites(mailerImportViolations([lib(text)]), label));
+  }
+});
+
+describe("mandate write guard: negative fixtures", () => {
+  it("reading the Mandate passes", () => {
+    assert.deepEqual(
+      mandateWriteViolations([lib(`const { data } = await db()\n  .from("mandate_rules")\n  .select("id, reason");\nawait db().from("actions").insert(row);`)]),
+      [],
+    );
+  });
+  for (const [label, text] of [
+    ["inserting a rule", `await db().from("mandate_rules").insert({ reason: "FORGOT" });`],
+    ["updating across lines", `await db()\n  .from('merchant_profile')\n  .update({ retry_url: x })\n  .eq("id", 1);`],
+    ["signing off a rule", `await supabaseAdmin().from("mandate_rules").update({ live_approved_at: now }).eq("id", id);`],
+    ["upserting the profile", `await db().from(\`merchant_profile\`).upsert(p);`],
+    ["raw SQL", "await sql`update public.mandate_rules set band = 'standing'`;"],
+  ] as const) {
+    it(label, () => bites(mandateWriteViolations([lib(text)]), label));
   }
 });

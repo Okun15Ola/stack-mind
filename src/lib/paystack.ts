@@ -19,7 +19,10 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 // correctly. This is the only place the key is read from the environment.
 
 export const LIVE_KEY_ENTRYPOINTS = ["poller", "diagnose-stall", "compare-models", "export-test-set"] as const;
-export type PaystackEntrypoint = (typeof LIVE_KEY_ENTRYPOINTS)[number] | "webhook";
+// "act" can send email to buyers, so it is never a live-key entrypoint: on a
+// live key it refuses to start. Whether the deployed act stage may ever read
+// the live account is Okunola's decision, not made.
+export type PaystackEntrypoint = (typeof LIVE_KEY_ENTRYPOINTS)[number] | "webhook" | "act";
 
 export const LIVE_KEY_FLAG = "PAYSTACK_LIVE_READ_ONLY";
 export const DRY_RUN_FLAG = "OPADA_DRY_RUN";

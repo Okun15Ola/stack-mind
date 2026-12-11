@@ -58,7 +58,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
   - **The metric** is the view `diagnosis_insufficient_evidence_rate`: the share of model diagnoses that couldn't be determined, split by whether the behaviour trail was available.
 - **`diagnoses.confidence` means two different things in one column.** On a reason, it's the model's confidence that the reason is right. On `INSUFFICIENT_EVIDENCE`, it's the model's confidence that the evidence can't separate the reasons. The two numbers are not comparable: never compare, average or threshold them together.
   - **Never show a confidence figure to the merchant on `INSUFFICIENT_EVIDENCE`.** Show the outcome and the gaps only (`merchantView()` in `src/lib/evidence.ts`).
-- **Requirements for the Mandate when it's built** (not before):
+- **Requirements for the Mandate** (built: `src/lib/mandate.ts`, migration 0008; see "Mandate and act stage" below):
   - `INSUFFICIENT_EVIDENCE` maps to no remedy.
   - Every remedy has an owner-set minimum confidence, as a second line of defence behind `INSUFFICIENT_EVIDENCE`. Below it, no action.
   - Ask-once remedies pass `askOnceAllowed()` (see Behaviour trail, provenance). Standing remedies don't need first-hand evidence.
@@ -69,6 +69,18 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 - **No customer PII in prompts, logs or error messages.** Use pseudonymous ids only (stall id, Paystack reference). Never print a buyer's email, phone, name, IP or card details.
 - `src/lib/redact.ts` is the only thing between buyer data and a model prompt. Its checks fail closed; don't loosen them to make an input pass. Fix the input instead.
+
+## Mandate and act stage
+
+- **The owner writes the Mandate; Kemi never does.** `merchant_profile` and `mandate_rules` (migration 0008) are edited only in SQL by Okunola; a merchant's rules live under `supabase/mandates/`. App code only reads them, and `mandateWriteViolations` in `tests/guards.ts` (with negative fixtures) fails on any write.
+- **Choosing the remedy is a lookup, never a judgement.** `decide()` in `src/lib/mandate.ts`: `INSUFFICIENT_EVIDENCE` and unknown outcomes map to nothing; no rule for the reason maps to nothing; a `never` rule for a reason blocks every remedy for it; below the rule's `min_confidence`, nothing; `ask_once` never acts yet (asking the owner isn't built), and needs `askOnceAllowed()` before it ever could.
+- **`runAct()` in `src/lib/act.ts` re-verifies twice:** before diagnosing or deciding, and again immediately before executing. A payment in between resolves the stall and the database cancels the action.
+- **Scope by reference prefix.** The Paystack account is shared by PassMate and ShopCart, so Kemi acts only on stalls whose reference starts with `merchant_profile.reference_prefix`, checked in the query and again in code.
+- **Dry-run is the default at three layers.** Live needs ALL of: the rule's `live_approved_at` set by Okunola, `OPADA_ACT_LIVE=true`, and `OPADA_DRY_RUN` not `true`. The database refuses a live action without a signed-off Standing rule (`guard_action_mode`). A dry-run action records exactly what would be sent and ends `skipped` with `result.dry_run = true`.
+- **The `act` entrypoint never accepts a live Paystack key.** It can send to buyers, so it is not in `LIVE_KEY_ENTRYPOINTS`. Acting on a product whose payments are on the live account needs a separate decision by Okunola; it has not been made.
+- **Hard limits no rule can lift:** one action per stall per remedy (unique index); the contact cap `CONTACT_CAP` in `src/lib/contact.ts` (a code constant); opted-out buyers (`contact_suppressions`, by email hash, also checked by the database for live actions); sending hours from the merchant profile; stalls between 1 and 48 hours old; `OPADA_ACT_ENABLED=true` as the kill switch.
+- **Only `src/lib/mailer.ts` loads an email transport** (`mailerImportViolations`, with fixtures). Its errors carry the failure class only.
+- **Buyer addresses are never logged or stored in action payloads.** Actions carry the email hash for the cap; the address is read from the stall at send time.
 
 ## Paystack safety
 

@@ -130,6 +130,7 @@ export const ENTRYPOINT_FILES: Record<string, string> = {
   [join("scripts", "diagnose-stall.ts")]: "diagnose-stall",
   [join("scripts", "compare-models.ts")]: "compare-models",
   [join("scripts", "export-test-set.mts")]: "export-test-set",
+  [join("src", "app", "api", "cron", "act", "route.ts")]: "act",
 };
 
 export function entrypointNamingViolations(files: SourceFile[]): string[] {
@@ -221,5 +222,37 @@ export function provenanceVetoViolations(texts: Record<string, string>): string[
   const out: string[] = [];
   for (const [name, text] of Object.entries(texts))
     for (const re of PROVENANCE_VETO) if (re.test(text)) out.push(`${name}: provenance used as a diagnosis veto (${re})`);
+  return out;
+}
+
+// --- Email: one sender, and the Mandate is read-only to app code ---------------
+
+export const MAILER_FILE = join("src", "lib", "mailer.ts");
+
+// Only src/lib/mailer.ts may load an email transport.
+export function mailerImportViolations(files: SourceFile[]): string[] {
+  return files
+    .filter((f) => f.path !== MAILER_FILE)
+    .flatMap((f) => linesMatching(f, f.text, /["'`](nodemailer|resend|@sendgrid\/mail|mailgun\.js|postmark)["'`]/));
+}
+
+// The owner writes the Mandate; Kemi never does. Any write to mandate_rules or
+// merchant_profile from app code is a violation: a chain that names the table
+// and then calls a write method within the next few lines, or raw SQL writing
+// to it.
+export function mandateWriteViolations(files: SourceFile[]): string[] {
+  const out: string[] = [];
+  for (const f of files) {
+    const lines = f.text.split("\n");
+    lines.forEach((line, i) => {
+      if (/(insert\s+into|update|delete\s+from)\s+(public\.)?(mandate_rules|merchant_profile)\b/i.test(line)) {
+        out.push(`${f.path}:${i + 1}: SQL write to the Mandate: ${line.trim()}`);
+      }
+      if (/from\(\s*["'`](mandate_rules|merchant_profile)["'`]\s*\)/.test(line)) {
+        const chain = lines.slice(i, i + 6).join("\n").split(";")[0];
+        if (/\.(insert|update|upsert|delete)\s*\(/.test(chain)) out.push(`${f.path}:${i + 1}: app code writes to the Mandate: ${line.trim()}`);
+      }
+    });
+  }
   return out;
 }
