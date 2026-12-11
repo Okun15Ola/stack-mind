@@ -143,7 +143,7 @@ const verified = (id: string): ReverifyResult => ({
 });
 
 function fakes(opts: {
-  stalls?: ActStall[];
+  stalls?: readonly ActStall[];
   rules?: MandateRule[];
   diagnosis?: DiagnosisForMandate | null;
   suppressed?: boolean;
@@ -163,7 +163,7 @@ function fakes(opts: {
   const store: ActStore = {
     loadProfile: async () => (opts.profile === undefined ? PROFILE : opts.profile),
     loadRules: async () => opts.rules ?? [rule()],
-    candidateStalls: async () => opts.stalls ?? [stall()],
+    candidateStalls: async () => [...(opts.stalls ?? [stall()])],
     loadDiagnosis: async () => diagnosis,
     isSuppressed: async () => opts.suppressed ?? false,
     recentContacts: async () => opts.recent ?? 0,

@@ -1,8 +1,7 @@
 -- PassMate's Mandate. Okunola writes and runs this; Kemi never edits it.
 -- Run AFTER migration 0008, in the Supabase SQL editor.
 --
--- Before running: replace REPLY_TO below with the address buyers should reply
--- to. The insert fails on purpose until you do.
+-- Buyers' replies go to hello@passmate.ng.
 --
 -- Signed off for live sending by Okunola on 11 December 2026 ("full access,
 -- work on her own"): every rule below has live_approved_at = now().
@@ -18,7 +17,7 @@ values (
   1,
   'PassMate',
   'Okunola from PassMate',
-  'REPLY_TO',
+  'hello@passmate.ng',
   'pm_',
   'https://passmate.ng/app/plans?utm_source=email&utm_medium=opada&utm_campaign=recovery'
 );
