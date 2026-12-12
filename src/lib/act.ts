@@ -5,6 +5,7 @@ import { decide, validRules, type DiagnosisForMandate, type MandateRule, type No
 import { renderRemedy, type MerchantProfile } from "@/lib/remedies";
 import type { ProviderSet } from "@/lib/payment-provider";
 import { reverifyStall, type ReverifyResult, type VerifiedStall } from "@/lib/reverify";
+import { cloudApiSender, consentedWhatsApp, phoneHash, whatsAppEnabled, whatsAppRemedy, type WhatsAppSender } from "@/lib/whatsapp";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 
 // The act stage: diagnosed stall -> Mandate lookup -> one email, or nothing.
@@ -56,13 +57,19 @@ export type ActStall = {
   currency: string | null;
   customer_identifier: string | null;
   stalled_at: string;
+  // From the payment's metadata, set by the merchant's checkout only when
+  // the buyer opted in to WhatsApp (see src/lib/whatsapp.ts).
+  whatsapp?: string | null;
+  whatsapp_consent?: string | null;
 };
 
 export type ActionInsert = {
   stall_id: string;
   diagnosis_id: string;
   remedy_type: RemedyType;
-  payload: { channel: "email"; subject: string; text: string; link: string; rule_id: string };
+  payload:
+    | { channel: "email"; subject: string; text: string; link: string; rule_id: string }
+    | { channel: "whatsapp"; template: string; language: string; params: string[]; rule_id: string };
   mode: "dry_run" | "live";
   status: "pending";
   customer_hash: string;
@@ -131,6 +138,7 @@ export type ActDeps = {
   reverify?: (stall: { id: string; provider: string }) => Promise<ReverifyResult>;
   diagnose?: (stall: VerifiedStall) => Promise<unknown>;
   mailer?: () => Mailer;
+  whatsapp?: () => WhatsAppSender;
   now?: () => Date;
   log?: (line: string) => void;
   env?: Record<string, string | undefined>;
@@ -155,6 +163,8 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
   const diagnose = deps.diagnose ?? ((s: VerifiedStall) => diagnoseStall(s));
   let mailer: Mailer | null = null;
   const getMailer = () => (mailer ??= (deps.mailer ?? (() => smtpMailer(env)))());
+  let waSender: WhatsAppSender | null = null;
+  const getWhatsApp = () => (waSender ??= (deps.whatsapp ?? (() => cloudApiSender(env)))());
 
   // Kill switch. Unset is off.
   if (env.OPADA_ACT_ENABLED !== "true") return { ran: false, why: "disabled" };
@@ -241,10 +251,19 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
     // second locks.
     if (stall.merchant_id !== profile.merchant_id) return "out_of_scope";
     if (!stall.provider_reference.startsWith(profile.reference_prefix)) return "out_of_scope";
+    // Who can be reached, and how. WhatsApp needs the buyer's recorded
+    // consent and the channel switched on; email needs an address. An
+    // opt-out on EITHER identity stops every channel.
     const email = emailOrNull(stall.customer_identifier);
-    if (!email) return "no_email";
-    const hash = emailHash(email);
-    if (await store.isSuppressed(hash)) return "opted_out";
+    const phone = whatsAppEnabled(env) ? consentedWhatsApp(stall.whatsapp, stall.whatsapp_consent) : null;
+    if (!email && !phone) return "no_email";
+    const emailKey = email ? emailHash(email) : null;
+    const phoneKey = phone ? phoneHash(phone) : null;
+    for (const key of [emailKey, phoneKey]) {
+      if (key && (await store.isSuppressed(key))) return "opted_out";
+    }
+    // The cap counts per buyer: their email when we have it, else their number.
+    const hash = (emailKey ?? phoneKey)!;
 
     // 1st re-verification: before diagnosing or deciding anything.
     let check: ReverifyResult;
@@ -277,14 +296,20 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
     const since = new Date(now().getTime() - CONTACT_CAP.windowDays * 86_400_000);
     if ((await store.recentContacts(profile.merchant_id, hash, since, mode)) >= CONTACT_CAP.messages) return "contact_cap";
 
-    const unsub = unsubscribeUrl(hash, env, profile.unsubscribe_base_url ?? null);
-    const email_ = renderRemedy(rule.remedy_type, profile, stall, unsub);
+    // WhatsApp first when the buyer opted in and the merchant has an
+    // approved template for this remedy; email otherwise.
+    const wa = phone ? whatsAppRemedy(rule.remedy_type, profile, stall) : null;
+    if (!wa && !email) return "no_email";
+    const unsub = emailKey ? unsubscribeUrl(emailKey, env, profile.unsubscribe_base_url ?? null) : null;
+    const email_ = !wa && email && unsub ? renderRemedy(rule.remedy_type, profile, stall, unsub) : null;
 
     const actionId = await store.insertAction({
       stall_id: stall.id,
       diagnosis_id: diagnosis.id,
       remedy_type: rule.remedy_type,
-      payload: { channel: "email", subject: email_.subject, text: email_.text, link: email_.link, rule_id: rule.id },
+      payload: wa
+        ? { channel: "whatsapp", template: wa.template, language: wa.language, params: wa.params, rule_id: rule.id }
+        : { channel: "email", subject: email_!.subject, text: email_!.text, link: email_!.link, rule_id: rule.id },
       mode,
       status: "pending",
       customer_hash: hash,
@@ -310,15 +335,20 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
     // verification, stall not resolved).
     await store.markAction(actionId, { status: "executing" });
     try {
+      if (wa) {
+        const sent = await getWhatsApp().send(phone!, wa);
+        await store.markAction(actionId, { status: "succeeded", executed_at: now().toISOString(), result: { channel: "whatsapp", message_id: sent.messageId } });
+        return "sent";
+      }
       const sent = await getMailer().send({
-        to: email,
+        to: email!,
         fromName: profile.sender_name,
         fromAddress: profile.mail_from ?? null,
         replyTo: profile.reply_to,
-        subject: email_.subject,
-        text: email_.text,
-        html: email_.html,
-        unsubscribeUrl: unsub,
+        subject: email_!.subject,
+        text: email_!.text,
+        html: email_!.html,
+        unsubscribeUrl: unsub!,
       });
       await store.markAction(actionId, { status: "succeeded", executed_at: now().toISOString(), result: { message_id: sent.messageId } });
       return "sent";
@@ -345,7 +375,7 @@ export function supabaseActStore(): ActStore {
       const { data, error } = await db()
         .from("merchant_profile")
         .select(
-          "merchant_id, display_name, sender_name, reply_to, reference_prefix, retry_url, quiet_end_hour, quiet_start_hour, timezone, mail_from, unsubscribe_base_url, retry_note",
+          "merchant_id, display_name, sender_name, reply_to, reference_prefix, retry_url, quiet_end_hour, quiet_start_hour, timezone, mail_from, unsubscribe_base_url, retry_note, whatsapp_template_retry_link, whatsapp_template_transfer_option, whatsapp_language",
         )
         .order("merchant_id", { ascending: true });
       if (error) throw new Error(`act profiles: ${error.message}`);
@@ -362,7 +392,9 @@ export function supabaseActStore(): ActStore {
     async candidateStalls(merchantId, prefix, from, to, limit) {
       const { data, error } = await db()
         .from("stalls")
-        .select("id, merchant_id, provider, provider_reference, status, amount, currency, customer_identifier, stalled_at")
+        .select(
+          "id, merchant_id, provider, provider_reference, status, amount, currency, customer_identifier, stalled_at, whatsapp:payload->metadata->>opada_whatsapp, whatsapp_consent:payload->metadata->>opada_whatsapp_consent",
+        )
         .eq("merchant_id", merchantId)
         .in("status", ["new", "diagnosed"])
         .like("provider_reference", likePrefix(prefix))
