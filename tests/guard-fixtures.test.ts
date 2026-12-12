@@ -18,6 +18,8 @@ import {
   merchantScopeViolations,
   ACT_FILE,
   mailerImportViolations,
+  whatsAppGraphViolations,
+  WHATSAPP_FILE,
   mandateWriteViolations,
   MAILER_FILE,
   DIAGNOSE_FILE,
@@ -325,5 +327,19 @@ describe("Stripe entrypoints: negative fixtures", () => {
     ["an entrypoint that never asks", [{ path: actPath, text: `const k = "nothing";` }]],
   ] as [string, SourceFile[]][]) {
     it(label, () => bites(stripeEntrypointViolations(files), label));
+  }
+});
+
+describe("whatsapp graph guard: negative fixtures", () => {
+  it("whatsapp.ts may call the Graph API", () => {
+    assert.deepEqual(whatsAppGraphViolations([{ path: WHATSAPP_FILE, text: `const GRAPH_HOST = "graph.facebook.com";` }]), []);
+  });
+  for (const [label, text] of [
+    ["a direct fetch elsewhere", "await fetch(`https://graph.facebook.com/v21.0/${id}/messages`, init);"],
+    ["the host split by spaces", `const h = "graph . facebook . com";`],
+    ["the host built by concatenation", `const h = "graph" + ".facebook.com";`],
+    ["upper case", `const H = "GRAPH.FACEBOOK.COM";`],
+  ] as const) {
+    it(label, () => bites(whatsAppGraphViolations([lib(text)]), label));
   }
 });

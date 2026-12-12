@@ -29,6 +29,11 @@ export type MerchantProfile = {
   mail_from?: string | null;
   unsubscribe_base_url?: string | null;
   retry_note?: string | null;
+  // WhatsApp (migration 0014): approved template names per remedy, and their
+  // language code. Null template: that remedy never goes on WhatsApp.
+  whatsapp_template_retry_link?: string | null;
+  whatsapp_template_transfer_option?: string | null;
+  whatsapp_language?: string | null;
 };
 
 export type RemedyEmail = {
