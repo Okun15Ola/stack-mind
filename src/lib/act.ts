@@ -6,6 +6,7 @@ import { renderRemedy, type MerchantProfile } from "@/lib/remedies";
 import type { ProviderSet } from "@/lib/payment-provider";
 import { reverifyStall, type ReverifyResult, type VerifiedStall } from "@/lib/reverify";
 import { cloudApiSender, consentedWhatsApp, phoneHash, whatsAppEnabled, whatsAppRemedy, type WhatsAppSender } from "@/lib/whatsapp";
+import { recoveryAlert, shouldAlert, stallAlert, type AlertNote } from "@/lib/owner-alerts";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 
 // The act stage: diagnosed stall -> Mandate lookup -> one email, or nothing.
@@ -98,8 +99,22 @@ export interface ActStore {
   markAction(id: string, patch: ActionPatch): Promise<void>;
   // Open, in-scope stalls that stalled after `since` and were last verified
   // before `checkedBefore` (or never). Optional so test fakes can omit it.
-  followUpStalls?(merchantId: string, prefix: string, since: Date, checkedBefore: Date, limit: number): Promise<{ id: string; provider: string }[]>;
+  followUpStalls?(merchantId: string, prefix: string, since: Date, checkedBefore: Date, limit: number): Promise<FollowUpStall[]>;
+  // Owner alerts (migration 0016). Claim before sending: true only for the
+  // first caller, so an alert goes out once. Optional so test fakes can omit them.
+  claimOwnerAlert?(stallId: string, kind: "stall" | "recovery"): Promise<boolean>;
+  releaseOwnerAlert?(stallId: string, kind: "stall" | "recovery"): Promise<void>;
+  wasContacted?(stallId: string): Promise<boolean>;
 }
+
+export type FollowUpStall = {
+  id: string;
+  provider: string;
+  provider_reference?: string;
+  amount?: number | null;
+  currency?: string | null;
+  owner_alerted_at?: string | null;
+};
 
 export type FollowUps = { checked: number; paid: number; failed: number };
 
@@ -178,6 +193,7 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
   const merchants: Record<string, MerchantRun> = {};
   let checked = 0;
   const followUps: FollowUps = { checked: 0, paid: 0, failed: 0 };
+  const notes = new Map<string, AlertNote>(); // what Kemi found per stall, for the owner alert
 
   for (const profile of profiles) {
     await followUp(profile);
@@ -206,6 +222,7 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
       }
       outcomes[stall.provider_reference] = outcome;
       log(`[act] ${stall.provider_reference}: ${outcome}`);
+      if (shouldAlert(outcome)) await alertStall(profile, stall, outcome, notes.get(stall.id) ?? {});
     }
   }
   if (followUps.checked > 0) log(`[act] follow-ups ${JSON.stringify(followUps)}`);
@@ -219,11 +236,52 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
     ...(followUps.checked > 0 ? { follow_ups: followUps } : {}),
   };
 
+  // Owner alerts. Never stop the run, and never log the addresses.
+  async function alertStall(profile: MerchantProfile, stall: ActStall, outcome: string, note: AlertNote): Promise<void> {
+    if (!profile.owner_alert_email || !store.claimOwnerAlert) return;
+    try {
+      if (!(await store.claimOwnerAlert(stall.id, "stall"))) return;
+      const a = stallAlert(profile, stall, outcome, note);
+      await sendAlert(profile, a).catch(async (err) => {
+        await store.releaseOwnerAlert?.(stall.id, "stall");
+        throw err;
+      });
+    } catch (err) {
+      log(`[act] owner alert for ${stall.provider_reference} not sent (${err instanceof Error ? err.message : "unknown error"})`);
+    }
+  }
+
+  async function alertRecovery(profile: MerchantProfile, stall: FollowUpStall): Promise<void> {
+    if (!profile.owner_alert_email || !stall.owner_alerted_at || !store.claimOwnerAlert) return;
+    try {
+      if (!(await store.claimOwnerAlert(stall.id, "recovery"))) return;
+      const contacted = (await store.wasContacted?.(stall.id)) ?? false;
+      const a = recoveryAlert(profile, { provider_reference: stall.provider_reference ?? stall.id, amount: stall.amount ?? null, currency: stall.currency ?? null }, contacted);
+      await sendAlert(profile, a).catch(async (err) => {
+        await store.releaseOwnerAlert?.(stall.id, "recovery");
+        throw err;
+      });
+    } catch (err) {
+      log(`[act] recovery alert for stall ${stall.id} not sent (${err instanceof Error ? err.message : "unknown error"})`);
+    }
+  }
+
+  function sendAlert(profile: MerchantProfile, a: { subject: string; text: string; html: string }) {
+    return getMailer().send({
+      to: profile.owner_alert_email!,
+      fromName: "Kemi (Opada)",
+      replyTo: profile.reply_to,
+      subject: a.subject,
+      text: a.text,
+      html: a.html,
+    });
+  }
+
   // Re-check open stalls so a later payment is noticed (recovery tracking).
   // A failure here never stops the act run.
   async function followUp(profile: MerchantProfile): Promise<void> {
     if (!store.followUpStalls) return;
-    let due: { id: string; provider: string }[];
+    let due: FollowUpStall[];
     try {
       due = await store.followUpStalls(
         profile.merchant_id,
@@ -239,7 +297,10 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
     for (const stall of due) {
       followUps.checked++;
       try {
-        if ((await reverify(stall)).outcome === "resolved") followUps.paid++;
+        if ((await reverify(stall)).outcome === "resolved") {
+          followUps.paid++;
+          await alertRecovery(profile, stall);
+        }
       } catch {
         followUps.failed++;
       }
@@ -287,8 +348,10 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
     }
 
     const decision = decide(diagnosis, rules, validFallback(profile));
+    notes.set(stall.id, { reason: diagnosis.reason });
     if (decision.kind === "none") return decision.why;
     const rule = decision.rule;
+    notes.set(stall.id, { reason: diagnosis.reason, remedy: rule.remedy_type, fallback: decision.fallback === true });
 
     if (await store.hasAction(stall.id, rule.remedy_type)) return "already_acted";
 
@@ -300,6 +363,7 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
     // approved template for this remedy; email otherwise.
     const wa = phone ? whatsAppRemedy(rule.remedy_type, profile, stall) : null;
     if (!wa && !email) return "no_email";
+    notes.set(stall.id, { ...notes.get(stall.id), channel: wa ? "whatsapp" : "email" });
     const unsub = emailKey ? unsubscribeUrl(emailKey, env, profile.unsubscribe_base_url ?? null) : null;
     const email_ = !wa && email && unsub ? renderRemedy(rule.remedy_type, profile, stall, unsub) : null;
 
@@ -375,7 +439,7 @@ export function supabaseActStore(): ActStore {
       const { data, error } = await db()
         .from("merchant_profile")
         .select(
-          "merchant_id, display_name, sender_name, reply_to, reference_prefix, retry_url, quiet_end_hour, quiet_start_hour, timezone, mail_from, unsubscribe_base_url, retry_note, whatsapp_template_retry_link, whatsapp_template_transfer_option, whatsapp_language, fallback_remedy, fallback_live_approved_at",
+          "merchant_id, display_name, sender_name, reply_to, reference_prefix, retry_url, quiet_end_hour, quiet_start_hour, timezone, mail_from, unsubscribe_base_url, retry_note, whatsapp_template_retry_link, whatsapp_template_transfer_option, whatsapp_language, fallback_remedy, fallback_live_approved_at, owner_alert_email",
         )
         .order("merchant_id", { ascending: true });
       if (error) throw new Error(`act profiles: ${error.message}`);
@@ -413,6 +477,25 @@ export function supabaseActStore(): ActStore {
         .maybeSingle<{ id: string; reason: string; confidence: number | string; first_hand_evidence: string[] }>();
       if (error) throw new Error(`act diagnosis: ${error.message}`);
       return data ? { ...data, confidence: Number(data.confidence) } : null;
+    },
+    async claimOwnerAlert(stallId, kind) {
+      const col = kind === "stall" ? "owner_alerted_at" : "owner_recovery_alerted_at";
+      const { data, error } = await db().from("stalls").update({ [col]: new Date().toISOString() }).eq("id", stallId).is(col, null).select("id");
+      if (error) throw new Error(`act owner alert claim: ${error.code ?? "unknown"}`);
+      return (data ?? []).length > 0;
+    },
+    async releaseOwnerAlert(stallId, kind) {
+      const col = kind === "stall" ? "owner_alerted_at" : "owner_recovery_alerted_at";
+      await db().from("stalls").update({ [col]: null }).eq("id", stallId);
+    },
+    async wasContacted(stallId) {
+      const { count, error } = await db()
+        .from("actions")
+        .select("id", { count: "exact", head: true })
+        .eq("stall_id", stallId)
+        .eq("status", "succeeded");
+      if (error) throw new Error(`act contacted: ${error.code ?? "unknown"}`);
+      return (count ?? 0) > 0;
     },
     async isSuppressed(hash) {
       const { count, error } = await db()
@@ -456,7 +539,7 @@ export function supabaseActStore(): ActStore {
     async followUpStalls(merchantId, prefix, since, checkedBefore, limit) {
       const { data, error } = await db()
         .from("stalls")
-        .select("id, provider")
+        .select("id, provider, provider_reference, amount, currency, owner_alerted_at")
         .eq("merchant_id", merchantId)
         .neq("status", "resolved")
         .like("provider_reference", likePrefix(prefix))

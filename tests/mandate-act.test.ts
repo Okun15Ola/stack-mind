@@ -257,7 +257,7 @@ describe("runAct", () => {
     assert.equal(f.sent[0].to, "buyer@example.com");
     // No branding set: exactly what PassMate always had.
     assert.equal(f.sent[0].fromAddress, null);
-    assert.ok(f.sent[0].unsubscribeUrl.startsWith("https://opada.example/api/v1/unsubscribe?t="));
+    assert.ok(f.sent[0].unsubscribeUrl!.startsWith("https://opada.example/api/v1/unsubscribe?t="));
     assert.match(f.sent[0].text, /card, transfer or USSD/);
     assert.deepEqual(f.patches.map((p) => p.status), ["executing", "succeeded"]);
   });
@@ -278,8 +278,8 @@ describe("runAct", () => {
     assert.equal(f.sent.length, 1);
     const e = f.sent[0];
     assert.equal(e.fromAddress, "hello@wingschess.com");
-    assert.ok(e.unsubscribeUrl.startsWith("https://wingschess.com/api/v1/unsubscribe?t="));
-    for (const part of [e.subject, e.text, e.html, e.fromName, e.replyTo, e.unsubscribeUrl]) {
+    assert.ok(e.unsubscribeUrl!.startsWith("https://wingschess.com/api/v1/unsubscribe?t="));
+    for (const part of [e.subject, e.text, e.html, e.fromName, e.replyTo, e.unsubscribeUrl!]) {
       assert.doesNotMatch(part, /opada/i);
       assert.doesNotMatch(part, /USSD|transfer/i);
     }
@@ -620,5 +620,78 @@ describe("fallback for INSUFFICIENT_EVIDENCE", () => {
       assert.equal(f.inserted[0].payload.rule_id, "fallback");
       assert.match((f.inserted[0].payload as { text: string }).text, /didn't finish/);
     }
+  });
+});
+
+describe("owner alerts", () => {
+  const OWNER = { ...PROFILE, owner_alert_email: "owner@example.com" };
+  function withAlerts(f: ReturnType<typeof fakes>, env: Record<string, string>, extra: Partial<ActStore> = {}) {
+    const claimed = new Set<string>();
+    const base = f.deps(env);
+    return {
+      claimed,
+      deps: {
+        ...base,
+        store: {
+          ...base.store,
+          claimOwnerAlert: async (id: string, kind: string) => {
+            const k = `${kind}:${id}`;
+            if (claimed.has(k)) return false;
+            claimed.add(k);
+            return true;
+          },
+          ...extra,
+        },
+      },
+    };
+  }
+  const toOwner = (f: ReturnType<typeof fakes>) => f.sent.filter((e) => e.to === "owner@example.com");
+
+  it("tells the owner once what Kemi found and did, buyer email included", async () => {
+    const f = fakes({ profile: OWNER, rules: [rule({ live_approved_at: "2026-12-11T09:00:00Z" })] });
+    const { deps } = withAlerts(f, { ...ENV, OPADA_ACT_LIVE: "true" });
+    await runAct(NO_PROVIDERS, deps);
+    await runAct(NO_PROVIDERS, deps);
+    const alerts = toOwner(f);
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].subject, "PassMate: unfinished ₦7,000 payment");
+    assert.match(alerts[0].text, /Buyer: buyer@example\.com/);
+    assert.match(alerts[0].text, /Why it stopped: probably forgot/);
+    assert.match(alerts[0].text, /What Kemi did: Sent the "your payment didn't finish, here's the link" reminder by email\./);
+    assert.equal(alerts[0].unsubscribeUrl, undefined);
+    assert.ok(f.logs.every((l) => !l.includes("owner@example.com") && !l.includes("buyer@example.com")));
+  });
+
+  it("says so when Kemi only dry-ran or decided not to message", async () => {
+    for (const [opts, expected] of [
+      [{}, /Would have sent .* dry-run/],
+      [{ diagnosis: diag({ reason: "INSUFFICIENT_EVIDENCE" }) }, /couldn't tell why[\s\S]*no fallback reminder/],
+    ] as const) {
+      const f = fakes({ profile: OWNER, ...opts });
+      await runAct(NO_PROVIDERS, withAlerts(f, ENV).deps);
+      assert.match(toOwner(f)[0].text, expected);
+    }
+  });
+
+  it("no owner address, or the buyer already paid: no alert", async () => {
+    const quiet = fakes({});
+    await runAct(NO_PROVIDERS, withAlerts(quiet, ENV).deps);
+    assert.equal(toOwner(quiet).length, 0);
+    const paid = fakes({ profile: OWNER, reverify: [{ outcome: "resolved", stallId: "stall-1", paidReference: "pm_abc" }] });
+    await runAct(NO_PROVIDERS, withAlerts(paid, ENV).deps);
+    assert.equal(toOwner(paid).length, 0);
+  });
+
+  it("tells the owner when an alerted payment is later paid", async () => {
+    const f = fakes({ profile: OWNER, stalls: [] });
+    const { deps } = withAlerts(f, ENV, {
+      followUpStalls: async () => [{ id: "stall-9", provider: "paystack", provider_reference: "pm_xyz", amount: 700000, currency: "NGN", owner_alerted_at: "2026-12-16T10:00:00Z" }],
+      wasContacted: async () => true,
+    });
+    await runAct(NO_PROVIDERS, { ...deps, reverify: async () => ({ outcome: "resolved", stallId: "stall-9", paidReference: "pm_xyz" }) as ReverifyResult });
+    const alerts = toOwner(f);
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].subject, "PassMate: ₦7,000 payment completed");
+    assert.match(alerts[0].text, /paid after Kemi's message/);
   });
 });
