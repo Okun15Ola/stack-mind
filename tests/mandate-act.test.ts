@@ -9,6 +9,7 @@ import type { ReverifyResult, VerifiedStall } from "@/lib/reverify";
 
 // Every test injects reverify, so no provider is ever called.
 const NO_PROVIDERS = {};
+import { phoneHash } from "@/lib/whatsapp";
 import { mailerImportViolations, mandateWriteViolations, readTree } from "./guards";
 
 const SECRET = "x".repeat(40);
@@ -236,7 +237,7 @@ describe("runAct", () => {
     assert.equal(f.sent.length, 0);
     assert.equal(f.inserted[0].mode, "dry_run");
     assert.equal(f.inserted[0].customer_hash, emailHash("buyer@example.com"));
-    assert.match(f.inserted[0].payload.text, /Finish my payment/);
+    assert.match((f.inserted[0].payload as { text: string }).text, /Finish my payment/);
     assert.deepEqual(f.patches.map((p) => p.status), ["skipped"]);
     assert.deepEqual(f.patches[0].result, { dry_run: true });
   });
@@ -502,5 +503,79 @@ describe("recovery follow-ups", () => {
     const r = await runAct(NO_PROVIDERS, deps);
     assert.equal(r.ran && Object.values(r.outcomes)[0], "dry_run_recorded");
     assert.ok(f.logs.some((l) => l.includes("follow-ups for")));
+  });
+});
+
+describe("runAct on WhatsApp", () => {
+  const WA_PROFILE: MerchantProfile = { ...PROFILE, whatsapp_template_retry_link: "pm_finish_payment", whatsapp_template_transfer_option: "pm_pay_by_transfer" };
+  const WA_ENV = { ...ENV, OPADA_WHATSAPP_ENABLED: "true" };
+  const optedIn = (over: Partial<ActStall> = {}) => stall({ whatsapp: "+2348031234567", whatsapp_consent: "wa-payment-help-v1", ...over });
+  const LIVE_RULE = [rule({ live_approved_at: "2026-12-11T09:00:00Z" })];
+
+  function run(opts: Parameters<typeof fakes>[0], env: Record<string, string>, suppressed: string[] = []) {
+    const f = fakes({ profile: WA_PROFILE, ...opts });
+    const wa: { to: string; template: string; params: string[] }[] = [];
+    const base = f.deps(env);
+    const deps = {
+      ...base,
+      store: { ...base.store, isSuppressed: async (h: string) => suppressed.includes(h) },
+      whatsapp: () => ({
+        send: async (to: string, m: { template: string; params: string[] }) => {
+          wa.push({ to, template: m.template, params: m.params });
+          return { messageId: "wamid.1" };
+        },
+      }),
+    };
+    return { f, wa, go: () => runAct(NO_PROVIDERS, deps) };
+  }
+
+  it("goes on WhatsApp when the buyer opted in, and not by email too", async () => {
+    const { f, wa, go } = run({ stalls: [optedIn()], rules: LIVE_RULE }, { ...WA_ENV, OPADA_ACT_LIVE: "true" });
+    const r = await go();
+    assert.equal(r.ran && r.outcomes.pm_abc, "sent");
+    assert.deepEqual(wa, [{ to: "+2348031234567", template: "pm_finish_payment", params: ["₦7,000"] }]);
+    assert.equal(f.sent.length, 0);
+    assert.equal(f.inserted[0].payload.channel, "whatsapp");
+    // The number is never in the payload or the logs.
+    assert.ok(!JSON.stringify(f.inserted[0]).includes("8031234567"));
+    assert.ok(f.logs.every((l) => !l.includes("8031234567")));
+  });
+
+  it("falls back to email when the channel is off, consent is missing, or there's no template", async () => {
+    for (const [opts, env] of [
+      [{ stalls: [optedIn()] }, ENV],
+      [{ stalls: [optedIn({ whatsapp_consent: null })] }, WA_ENV],
+      [{ stalls: [optedIn()], rules: [rule({ reason: "CARD_FAILING", remedy_type: "email_transfer_option" })], diagnosis: diag({ reason: "CARD_FAILING" }) }, WA_ENV],
+    ] as const) {
+      // The retry template exists; the transfer one doesn't.
+      const profile = { ...WA_PROFILE, whatsapp_template_transfer_option: null };
+      const { f, wa, go } = run({ ...opts, profile } as Parameters<typeof fakes>[0], env as Record<string, string>);
+      await go();
+      assert.equal(wa.length, 0);
+      assert.equal(f.inserted[0].payload.channel, "email");
+    }
+  });
+
+  it("reaches a buyer with no email on WhatsApp (dry-run records it)", async () => {
+    const { f, wa, go } = run({ stalls: [optedIn({ customer_identifier: "CUS_123" })] }, WA_ENV);
+    const r = await go();
+    assert.equal(r.ran && r.outcomes.pm_abc, "dry_run_recorded");
+    assert.equal(wa.length, 0);
+    assert.equal(f.inserted[0].payload.channel, "whatsapp");
+    assert.equal(f.inserted[0].customer_hash, phoneHash("+2348031234567"));
+  });
+
+  it("a STOP on WhatsApp stops email too", async () => {
+    const { f, wa, go } = run({ stalls: [optedIn()], rules: LIVE_RULE }, { ...WA_ENV, OPADA_ACT_LIVE: "true" }, [phoneHash("+2348031234567")]);
+    const r = await go();
+    assert.equal(r.ran && r.outcomes.pm_abc, "opted_out");
+    assert.equal(wa.length + f.sent.length + f.inserted.length, 0);
+  });
+
+  it("an email opt-out stops WhatsApp too", async () => {
+    const { f, wa, go } = run({ stalls: [optedIn()], rules: LIVE_RULE }, { ...WA_ENV, OPADA_ACT_LIVE: "true" }, [emailHash("buyer@example.com")]);
+    const r = await go();
+    assert.equal(r.ran && r.outcomes.pm_abc, "opted_out");
+    assert.equal(wa.length + f.sent.length, 0);
   });
 });

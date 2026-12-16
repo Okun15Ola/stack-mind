@@ -68,7 +68,7 @@ The answer is the Mandate. **The business owner writes the Mandate. Kemi never w
 | Level | What it covers | Does she ask first? |
 | --- | --- | --- |
 | **Standing** | Email a customer whose card failed. Resend a payment link. Answer a question she already has the answer to. | No. Set once at install, done every time. |
-| **Ask once** | Offer a discount. Message on WhatsApp instead of email. Reach someone outside normal hours. Anything not in Standing. | Yes, the first time. Then never again for that kind of action. |
+| **Ask once** | Offer a discount. Message on WhatsApp instead of email. Reach someone outside normal hours. Anything not in Standing. | Yes, the first time. Then never again for that kind of action. WhatsApp's "first time" is the owner writing approved template names onto their merchant profile (decided by Okunola, 12 December 2026); from then on Kemi uses WhatsApp only for buyers who opted in at checkout. |
 | **Never** | Change a price. Issue a refund. Touch card details. Contact someone who opted out. Exceed the message cap. | No permission unlocks these. Ever. |
 
 **How Ask once works in practice.** A buyer who has completed orders with this merchant before has a payment fail with insufficient funds, late in the month. Paystack's own `gateway_response` says so, and the gateway rules match it to `NO_FUNDS_NOW`, so the diagnosis rests on first-hand evidence and the Ask once gate can open. Kemi believes a 10% discount would close it. A discount is not in Standing, so she stops and asks the owner, with the actual buyer and the actual amount in front of them. The owner says yes, and sets the conditions: discounts up to 10%, orders above ₦20,000, once per customer.

@@ -380,3 +380,15 @@ export function mandateWriteViolations(files: SourceFile[]): string[] {
   }
   return out;
 }
+
+// --- WhatsApp: one sender -------------------------------------------------------
+
+export const WHATSAPP_FILE = join("src", "lib", "whatsapp.ts");
+
+// Only src/lib/whatsapp.ts may reach Meta's Graph API (graph.facebook.com),
+// however the host is written.
+export function whatsAppGraphViolations(files: SourceFile[]): string[] {
+  return files
+    .filter((f) => f.path !== WHATSAPP_FILE)
+    .flatMap((f) => linesMatching(f, f.text, /graph\s*\.\s*facebook\s*\.\s*com|["'`]graph["'`]\s*\+\s*["'`]\.facebook/i));
+}
