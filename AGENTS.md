@@ -68,7 +68,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 - **`diagnoses.confidence` means two different things in one column.** On a reason, it's the model's confidence that the reason is right. On `INSUFFICIENT_EVIDENCE`, it's the model's confidence that the evidence can't separate the reasons. The two numbers are not comparable: never compare, average or threshold them together.
   - **Never show a confidence figure to the merchant on `INSUFFICIENT_EVIDENCE`.** Show the outcome and the gaps only (`merchantView()` in `src/lib/evidence.ts`).
 - **Requirements for the Mandate** (built: `src/lib/mandate.ts`, migration 0008; see "Mandate and act stage" below):
-  - `INSUFFICIENT_EVIDENCE` maps to no remedy.
+  - `INSUFFICIENT_EVIDENCE` maps to no remedy, except the merchant's owner-set **fallback** (migration 0015, decided by Okunola 16 December 2026): only the neutral `email_retry_link`, set on `merchant_profile.fallback_remedy`, with its own live sign-off `fallback_live_approved_at`. `decide()` and both database guards allow nothing else on an `INSUFFICIENT_EVIDENCE` diagnosis, and the confidence floor is never applied to it.
   - Every remedy has an owner-set minimum confidence, as a second line of defence behind `INSUFFICIENT_EVIDENCE`. Below it, no action.
   - Ask-once remedies pass `askOnceAllowed()` (see Behaviour trail, provenance). Standing remedies don't need first-hand evidence.
   - **The confidence floor is NEVER applied to `INSUFFICIENT_EVIDENCE`.** An `INSUFFICIENT_EVIDENCE` at 0.85 would pass a 0.7 floor while meaning the opposite of what it looks like. The floor only ever compares against confidence in a reason.

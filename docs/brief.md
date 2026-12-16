@@ -98,6 +98,7 @@ The consequence matters: **a model that invents a wrong reason still cannot take
 Three further constraints hold regardless of what the model concludes:
 
 - Every action is re-checked against the payment gateway immediately before it fires. If the customer has paid in the meantime, nothing is sent. Nobody is ever chased for money they already paid.
+- When Kemi can't tell why a payment stopped (`INSUFFICIENT_EVIDENCE`), she does nothing, unless the owner has set a fallback: one neutral "your payment didn't finish, here's the link" message, the only one that fits every reason. Same caps, opt-outs, hours and re-checks as every other action.
 - Every action starts in dry-run. The owner sees exactly what would have been sent before anything goes live. Live sending is switched on per Mandate rule, by the owner, after reviewing its dry-run actions; the database refuses a live action on a rule that hasn't been signed off.
 - Every buyer can opt out from a link in each email, and is never contacted again.
 - Every customer has a cap on how often they can be contacted, and it cannot be raised by any permission.

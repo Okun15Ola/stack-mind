@@ -35,8 +35,25 @@ export type DiagnosisForMandate = {
   first_hand_evidence: readonly string[];
 };
 
+// The merchant's fallback for diagnoses that couldn't name a reason
+// (migration 0015). Owner-set on the merchant profile; only the neutral
+// "finish your payment" remedy is allowed, because it is the one message
+// that fits every reason. Decided by Okunola, 16 December 2026.
+export const FALLBACK_REMEDIES = ["email_retry_link"] as const satisfies readonly RemedyType[];
+export type Fallback = { remedy_type: RemedyType; live_approved_at: string | null };
+
+export function validFallback(profile: { fallback_remedy?: unknown; fallback_live_approved_at?: unknown }): Fallback | null {
+  const r = profile.fallback_remedy;
+  if (typeof r !== "string" || !(FALLBACK_REMEDIES as readonly string[]).includes(r)) return null;
+  return {
+    remedy_type: r as RemedyType,
+    live_approved_at: typeof profile.fallback_live_approved_at === "string" ? profile.fallback_live_approved_at : null,
+  };
+}
+
 export type MandateDecision =
-  | { kind: "act"; rule: MandateRule }
+  | { kind: "act"; rule: MandateRule; fallback?: false }
+  | { kind: "act"; rule: Pick<MandateRule, "id" | "remedy_type" | "live_approved_at">; fallback: true }
   | { kind: "none"; why: NoActionReason };
 
 export type NoActionReason =
@@ -91,8 +108,15 @@ export function validRules(rows: readonly unknown[]): MandateRule[] {
 const BAND_ORDER: Record<Band, number> = { never: 0, standing: 1, ask_once: 2 };
 
 // The lookup. Deterministic: same diagnosis and rules, same answer.
-export function decide(d: DiagnosisForMandate, rules: readonly MandateRule[]): MandateDecision {
-  if (d.reason === "INSUFFICIENT_EVIDENCE") return { kind: "none", why: "insufficient_evidence" };
+export function decide(d: DiagnosisForMandate, rules: readonly MandateRule[], fallback: Fallback | null = null): MandateDecision {
+  if (d.reason === "INSUFFICIENT_EVIDENCE") {
+    // Only the owner's neutral fallback, and no confidence floor: an
+    // INSUFFICIENT_EVIDENCE confidence is never compared with anything.
+    if (fallback && (FALLBACK_REMEDIES as readonly string[]).includes(fallback.remedy_type)) {
+      return { kind: "act", fallback: true, rule: { id: "fallback", remedy_type: fallback.remedy_type, live_approved_at: fallback.live_approved_at } };
+    }
+    return { kind: "none", why: "insufficient_evidence" };
+  }
   if (!isOutcome(d.reason)) return { kind: "none", why: "unknown_outcome" };
   const reason = d.reason as Outcome;
 
