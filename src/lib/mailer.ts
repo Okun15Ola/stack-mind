@@ -14,7 +14,8 @@ export type OutgoingEmail = {
   subject: string;
   text: string;
   html: string;
-  unsubscribeUrl: string;
+  // Buyer messages always carry one; owner alerts don't.
+  unsubscribeUrl?: string;
 };
 
 export interface Mailer {
@@ -44,10 +45,9 @@ export function smtpMailer(env: Record<string, string | undefined> = process.env
           subject: email.subject,
           text: email.text,
           html: email.html,
-          headers: {
-            "List-Unsubscribe": `<${email.unsubscribeUrl}>`,
-            "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-          },
+          headers: email.unsubscribeUrl
+            ? { "List-Unsubscribe": `<${email.unsubscribeUrl}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" }
+            : {},
         });
         return { messageId: typeof info.messageId === "string" ? info.messageId : null };
       } catch (err) {

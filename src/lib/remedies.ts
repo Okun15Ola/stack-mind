@@ -37,6 +37,8 @@ export type MerchantProfile = {
   // Migration 0015: what Kemi may send when a diagnosis can't name a reason.
   fallback_remedy?: string | null;
   fallback_live_approved_at?: string | null;
+  // Migration 0016: where Kemi tells the owner about this product's stalls.
+  owner_alert_email?: string | null;
 };
 
 export type RemedyEmail = {
