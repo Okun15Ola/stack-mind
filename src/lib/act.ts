@@ -37,6 +37,15 @@ export const MIN_STALL_AGE_MS = 60 * 60_000;
 export const MAX_STALL_AGE_MS = 48 * 60 * 60_000;
 export const MAX_STALLS_PER_RUN = 10;
 
+// Recovery tracking (migration 0013): an in-scope stall that is still open is
+// re-checked with its provider at most every FOLLOW_UP_EVERY_MS, for
+// FOLLOW_UP_WINDOW_MS after it stalled (48h to act + 72h to pay). That is how
+// a payment made after Kemi's message gets noticed and counted. Read-only:
+// it only resolves stalls, never contacts anyone, so it runs in quiet hours.
+export const FOLLOW_UP_EVERY_MS = 2 * 60 * 60_000;
+export const FOLLOW_UP_WINDOW_MS = 5 * 24 * 60 * 60_000;
+export const MAX_FOLLOW_UPS_PER_RUN = 15;
+
 export type ActStall = {
   id: string;
   merchant_id: string;
@@ -80,7 +89,12 @@ export interface ActStore {
   insertAction(row: ActionInsert): Promise<string>;
   actionStatus(id: string): Promise<string>;
   markAction(id: string, patch: ActionPatch): Promise<void>;
+  // Open, in-scope stalls that stalled after `since` and were last verified
+  // before `checkedBefore` (or never). Optional so test fakes can omit it.
+  followUpStalls?(merchantId: string, prefix: string, since: Date, checkedBefore: Date, limit: number): Promise<{ id: string; provider: string }[]>;
 }
+
+export type FollowUps = { checked: number; paid: number; failed: number };
 
 export type StallOutcome =
   | "paid"
@@ -108,6 +122,8 @@ export type ActResult =
       outcomes: Record<string, StallOutcome>;
       // What happened per merchant this run.
       merchants: Record<string, MerchantRun>;
+      // Present only when any open stall was re-checked this run.
+      follow_ups?: FollowUps;
     };
 
 export type ActDeps = {
@@ -151,8 +167,10 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
   const outcomes: Record<string, StallOutcome> = {};
   const merchants: Record<string, MerchantRun> = {};
   let checked = 0;
+  const followUps: FollowUps = { checked: 0, paid: 0, failed: 0 };
 
   for (const profile of profiles) {
+    await followUp(profile);
     if (!withinSendingHours(start, profile)) {
       merchants[profile.merchant_id] = "quiet_hours";
       continue;
@@ -180,8 +198,43 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
       log(`[act] ${stall.provider_reference}: ${outcome}`);
     }
   }
+  if (followUps.checked > 0) log(`[act] follow-ups ${JSON.stringify(followUps)}`);
   if (Object.values(merchants).every((m) => m === "quiet_hours")) return { ran: false, why: "quiet_hours" };
-  return { ran: true, mode: envLive ? "live" : "dry_run", checked, outcomes, merchants };
+  return {
+    ran: true,
+    mode: envLive ? "live" : "dry_run",
+    checked,
+    outcomes,
+    merchants,
+    ...(followUps.checked > 0 ? { follow_ups: followUps } : {}),
+  };
+
+  // Re-check open stalls so a later payment is noticed (recovery tracking).
+  // A failure here never stops the act run.
+  async function followUp(profile: MerchantProfile): Promise<void> {
+    if (!store.followUpStalls) return;
+    let due: { id: string; provider: string }[];
+    try {
+      due = await store.followUpStalls(
+        profile.merchant_id,
+        profile.reference_prefix,
+        new Date(start.getTime() - FOLLOW_UP_WINDOW_MS),
+        new Date(start.getTime() - FOLLOW_UP_EVERY_MS),
+        MAX_FOLLOW_UPS_PER_RUN,
+      );
+    } catch (err) {
+      log(`[act] follow-ups for ${profile.merchant_id} not loaded (${err instanceof Error ? err.message : "unknown error"})`);
+      return;
+    }
+    for (const stall of due) {
+      followUps.checked++;
+      try {
+        if ((await reverify(stall)).outcome === "resolved") followUps.paid++;
+      } catch {
+        followUps.failed++;
+      }
+    }
+  }
 
   async function actOnStall(profile: MerchantProfile, rules: MandateRule[], stall: ActStall): Promise<StallOutcome> {
     // The query filters on the merchant and the prefix too; these are the
@@ -367,6 +420,20 @@ export function supabaseActStore(): ActStore {
       const { data, error } = await db().from("actions").select("status").eq("id", id).single<{ status: string }>();
       if (error) throw new Error(`act action status: ${error.message}`);
       return data.status;
+    },
+    async followUpStalls(merchantId, prefix, since, checkedBefore, limit) {
+      const { data, error } = await db()
+        .from("stalls")
+        .select("id, provider")
+        .eq("merchant_id", merchantId)
+        .neq("status", "resolved")
+        .like("provider_reference", likePrefix(prefix))
+        .gte("stalled_at", since.toISOString())
+        .or(`verified_at.is.null,verified_at.lt.${checkedBefore.toISOString()}`)
+        .order("verified_at", { ascending: true, nullsFirst: true })
+        .limit(limit);
+      if (error) throw new Error(`act follow-ups: ${error.message}`);
+      return (data ?? []) as { id: string; provider: string }[];
     },
     async markAction(id, patch) {
       const { error } = await db().from("actions").update(patch).eq("id", id);

@@ -439,3 +439,68 @@ describe("guards on the real tree", () => {
     assert.deepEqual(mandateWriteViolations(readTree("src", "scripts")), []);
   });
 });
+
+describe("recovery follow-ups", () => {
+  const due = [
+    { id: "stall-a", provider: "paystack" },
+    { id: "stall-b", provider: "paystack" },
+    { id: "stall-c", provider: "paystack" },
+  ];
+  function withFollowUps(f: ReturnType<typeof fakes>, results: (ReverifyResult | Error)[], seen: unknown[][]) {
+    const base = f.deps();
+    const queue = [...results];
+    return {
+      ...base,
+      store: {
+        ...base.store,
+        candidateStalls: async () => [],
+        followUpStalls: async (...args: unknown[]) => {
+          seen.push(args);
+          return due;
+        },
+      },
+      reverify: async () => {
+        const next = queue.shift()!;
+        if (next instanceof Error) throw next;
+        return next;
+      },
+    };
+  }
+
+  it("re-checks open stalls and counts the ones that paid", async () => {
+    const seen: unknown[][] = [];
+    const f = fakes({});
+    const r = await runAct(
+      NO_PROVIDERS,
+      withFollowUps(f, [{ outcome: "resolved", stallId: "stall-a", paidReference: "pm_a" }, verified("stall-b"), new Error("paystack down")], seen),
+    );
+    assert.ok(r.ran);
+    assert.deepEqual(r.ran && r.follow_ups, { checked: 3, paid: 1, failed: 1 });
+    // Window: stalled in the last 5 days, last verified over 2 hours ago.
+    const [, prefix, since, checkedBefore, limit] = seen[0] as [string, string, Date, Date, number];
+    assert.equal(prefix, "pm_");
+    assert.equal(NOW.getTime() - since.getTime(), 5 * 24 * 3_600_000);
+    assert.equal(NOW.getTime() - checkedBefore.getTime(), 2 * 3_600_000);
+    assert.equal(limit, 15);
+    assert.equal(f.sent.length, 0);
+  });
+
+  it("still re-checks in quiet hours, and never contacts anyone", async () => {
+    const seen: unknown[][] = [];
+    const f = fakes({});
+    const deps = { ...withFollowUps(f, [verified("stall-a"), verified("stall-b"), verified("stall-c")], seen), now: () => new Date("2026-12-11T21:00:00Z") };
+    assert.deepEqual(await runAct(NO_PROVIDERS, deps), { ran: false, why: "quiet_hours" });
+    assert.equal(seen.length, 1);
+    assert.equal(f.inserted.length, 0);
+    assert.equal(f.sent.length, 0);
+  });
+
+  it("a failure loading follow-ups doesn't stop the run", async () => {
+    const f = fakes({});
+    const base = f.deps();
+    const deps = { ...base, store: { ...base.store, followUpStalls: async () => Promise.reject(new Error("db down")) } };
+    const r = await runAct(NO_PROVIDERS, deps);
+    assert.equal(r.ran && Object.values(r.outcomes)[0], "dry_run_recorded");
+    assert.ok(f.logs.some((l) => l.includes("follow-ups for")));
+  });
+});

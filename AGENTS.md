@@ -93,6 +93,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
   - SMTP must be verified to send as `mail_from`;
   - wingschess.com must forward `/api/v1/unsubscribe` to Opada.
 - **Only `src/lib/mailer.ts` loads an email transport** (`mailerImportViolations`, with fixtures). Its errors carry the failure class only.
+- **Recovery is measured, not assumed** (migration 0013). `recovery_outcomes` / `recovery_summary` count a contacted stall as recovered when it resolves within 72 hours of the message; `recovery_baseline` counts in-scope stalls never contacted that paid anyway. To notice later payments, the act stage re-checks open in-scope stalls (every 2 hours, up to 5 days after stalling, at most 15 per run), including in quiet hours: it only reads and resolves, never contacts. The two rates are not a controlled experiment; report the gap as a signal.
 - **Buyer addresses are never logged or stored in action payloads.** Actions carry the email hash for the cap; the address is read from the stall at send time.
 
 ## Paystack safety

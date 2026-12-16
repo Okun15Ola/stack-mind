@@ -262,8 +262,8 @@ One number decides whether this works: **naira recovered that would otherwise ha
 
 | Measure | Why it matters |
 | --- | --- |
-| Naira recovered per merchant per month | The only number a merchant cares about |
-| Recovery rate on stalled transactions | Proves the diagnosis is right, not just the chasing |
+| Naira recovered per merchant per month | The only number a merchant cares about (view `recovery_summary`: paid within 72 hours of Kemi's message) |
+| Recovery rate on stalled transactions | Proves the diagnosis is right, not just the chasing. Read against `recovery_baseline` (in-scope stalls never contacted that paid anyway); the gap is a signal, not a controlled result |
 | Time from stall detected to action taken | The under-60-seconds claim, measured |
 | Buyer complaints and opt-outs per 1,000 messages | The guardrails working, or not |
 | Share of model diagnoses returning `INSUFFICIENT_EVIDENCE`, split by whether the behaviour trail was available | Whether the behaviour trail actually helps Kemi tell the reasons apart. It should drop when the trail ships (view `diagnosis_insufficient_evidence_rate`, issue #10) |
