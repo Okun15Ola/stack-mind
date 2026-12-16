@@ -1,7 +1,7 @@
 import { CONTACT_CAP, emailHash, emailOrNull, unsubscribeUrl, withinSendingHours } from "@/lib/contact";
 import { diagnoseStall } from "@/lib/diagnose";
 import { smtpMailer, type Mailer } from "@/lib/mailer";
-import { decide, validRules, type DiagnosisForMandate, type MandateRule, type NoActionReason, type RemedyType } from "@/lib/mandate";
+import { decide, validFallback, validRules, type DiagnosisForMandate, type MandateRule, type NoActionReason, type RemedyType } from "@/lib/mandate";
 import { renderRemedy, type MerchantProfile } from "@/lib/remedies";
 import type { ProviderSet } from "@/lib/payment-provider";
 import { reverifyStall, type ReverifyResult, type VerifiedStall } from "@/lib/reverify";
@@ -286,7 +286,7 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
       if (!diagnosis) return "diagnosis_failed";
     }
 
-    const decision = decide(diagnosis, rules);
+    const decision = decide(diagnosis, rules, validFallback(profile));
     if (decision.kind === "none") return decision.why;
     const rule = decision.rule;
 
@@ -375,7 +375,7 @@ export function supabaseActStore(): ActStore {
       const { data, error } = await db()
         .from("merchant_profile")
         .select(
-          "merchant_id, display_name, sender_name, reply_to, reference_prefix, retry_url, quiet_end_hour, quiet_start_hour, timezone, mail_from, unsubscribe_base_url, retry_note, whatsapp_template_retry_link, whatsapp_template_transfer_option, whatsapp_language",
+          "merchant_id, display_name, sender_name, reply_to, reference_prefix, retry_url, quiet_end_hour, quiet_start_hour, timezone, mail_from, unsubscribe_base_url, retry_note, whatsapp_template_retry_link, whatsapp_template_transfer_option, whatsapp_language, fallback_remedy, fallback_live_approved_at",
         )
         .order("merchant_id", { ascending: true });
       if (error) throw new Error(`act profiles: ${error.message}`);

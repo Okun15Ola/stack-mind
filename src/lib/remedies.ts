@@ -34,6 +34,9 @@ export type MerchantProfile = {
   whatsapp_template_retry_link?: string | null;
   whatsapp_template_transfer_option?: string | null;
   whatsapp_language?: string | null;
+  // Migration 0015: what Kemi may send when a diagnosis can't name a reason.
+  fallback_remedy?: string | null;
+  fallback_live_approved_at?: string | null;
 };
 
 export type RemedyEmail = {

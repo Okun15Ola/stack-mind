@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { envAllowsLive, likePrefix, runAct, type ActStall, type ActStore, type ActionInsert, type ActionPatch } from "@/lib/act";
 import { emailHash, unsubscribeToken, verifyUnsubscribeToken, withinSendingHours } from "@/lib/contact";
 import type { Mailer, OutgoingEmail } from "@/lib/mailer";
-import { decide, validRules, type DiagnosisForMandate, type MandateRule } from "@/lib/mandate";
+import { decide, validFallback, validRules, type DiagnosisForMandate, type MandateRule } from "@/lib/mandate";
 import { renderRemedy, type MerchantProfile } from "@/lib/remedies";
 import type { ReverifyResult, VerifiedStall } from "@/lib/reverify";
 
@@ -577,5 +577,48 @@ describe("runAct on WhatsApp", () => {
     const r = await go();
     assert.equal(r.ran && r.outcomes.pm_abc, "opted_out");
     assert.equal(wa.length + f.sent.length, 0);
+  });
+});
+
+describe("fallback for INSUFFICIENT_EVIDENCE", () => {
+  const unclear = diag({ reason: "INSUFFICIENT_EVIDENCE", confidence: 0.9 });
+  it("without a fallback, nothing", () => {
+    assert.deepEqual(decide(unclear, [rule()], null), { kind: "none", why: "insufficient_evidence" });
+  });
+  it("with the owner's fallback, the neutral reminder, whatever the confidence", () => {
+    const fb = { remedy_type: "email_retry_link" as const, live_approved_at: null };
+    assert.deepEqual(decide(diag({ reason: "INSUFFICIENT_EVIDENCE", confidence: 0.01 }), [], fb), {
+      kind: "act",
+      fallback: true,
+      rule: { id: "fallback", remedy_type: "email_retry_link", live_approved_at: null },
+    });
+  });
+  it("only the neutral remedy can be a fallback", () => {
+    assert.equal(validFallback({ fallback_remedy: "email_transfer_option" }), null);
+    assert.equal(validFallback({ fallback_remedy: null }), null);
+    assert.deepEqual(validFallback({ fallback_remedy: "email_retry_link", fallback_live_approved_at: "2026-12-16T19:00:00Z" }), {
+      remedy_type: "email_retry_link",
+      live_approved_at: "2026-12-16T19:00:00Z",
+    });
+    const sneaky = { remedy_type: "email_transfer_option" as const, live_approved_at: null };
+    assert.deepEqual(decide(unclear, [], sneaky), { kind: "none", why: "insufficient_evidence" });
+  });
+  it("a fallback never applies to a named reason with no rule", () => {
+    const fb = { remedy_type: "email_retry_link" as const, live_approved_at: "x" };
+    assert.deepEqual(decide(diag({ reason: "NO_TRUST" }), [], fb), { kind: "none", why: "no_rule" });
+  });
+
+  it("runAct sends the fallback live only with its own sign-off", async () => {
+    for (const [signed, expected] of [[null, "dry_run_recorded"], ["2026-12-16T19:00:00Z", "sent"]] as const) {
+      const f = fakes({
+        profile: { ...PROFILE, fallback_remedy: "email_retry_link", fallback_live_approved_at: signed },
+        diagnosis: unclear,
+      });
+      const r = await runAct(NO_PROVIDERS, f.deps({ ...ENV, OPADA_ACT_LIVE: "true" }));
+      assert.equal(r.ran && Object.values(r.outcomes)[0], expected);
+      assert.equal(f.inserted[0].remedy_type, "email_retry_link");
+      assert.equal(f.inserted[0].payload.rule_id, "fallback");
+      assert.match((f.inserted[0].payload as { text: string }).text, /didn't finish/);
+    }
   });
 });
