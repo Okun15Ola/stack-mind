@@ -16,6 +16,8 @@ import {
   BachsKeyRefusedError,
   LATE_FINAL_MS,
   bachsAmountMinor,
+  bachsFailureCode,
+  bachsPaymentMethod,
   bachsKeyFor,
   bachsProvider,
   bachsRequest,
@@ -161,6 +163,15 @@ describe("what is a Bachs stall", () => {
     assert.equal(stallFromBachsPayment(payment({ created_at: tooEarly }), FROM, TO), null);
     assert.equal(stallFromBachsPayment(payment({ created_at: "2026-12-16T12:30:00Z" }), FROM, TO), null);
   });
+  it("the reason comes from failure_message when substatus is empty (Bachs's live shape)", () => {
+    const live = payment({ substatus: null, failure_message: "The payment was declined. Try again or use another payment method.", payment_method: { type: "ngn_card", brand: null, last4: null } });
+    assert.equal(stallFromBachsPayment(live, FROM, TO)!.error_code, "declined");
+    assert.equal(bachsFailureCode(payment({ substatus: null, failure_message: "Insufficient funds on card." })), "insufficient_funds");
+    assert.equal(bachsFailureCode(payment({ substatus: null, failure_message: "Something new happened" })), "Something new happened");
+    assert.equal(bachsFailureCode(payment({ substatus: null, failure_message: null })), null);
+    assert.equal(bachsPaymentMethod(live), "ngn_card");
+    assert.equal(bachsPaymentMethod(payment({ payment_method: null })), null);
+  });
   it("amounts: decimal strings only, never guessed", () => {
     assert.equal(bachsAmountMinor("42.00"), 4200);
     assert.equal(bachsAmountMinor("42.5"), 4250);
@@ -255,6 +266,8 @@ describe("Bachs diagnosis", () => {
     assert.equal(input.decline_code, "declined");
     assert.equal(input.amount_minor_units, 250000);
     assert.equal(input.card.available, false);
+    const transfer = buildModelInput({ ...stored, payload: { ...(row.payload as object), payment_method: { type: "ngn_bank_transfer" } } }, null, { kind: "no_ref" }, "bachs");
+    assert.equal(transfer.payment_channel, "ngn_bank_transfer");
     assert.equal(systemPromptFor(input), BACHS_SYSTEM_PROMPT);
     assert.notEqual(BACHS_SYSTEM_PROMPT, SYSTEM_PROMPT);
     assert.ok(!/Stripe|Paystack/.test(BACHS_SYSTEM_PROMPT));

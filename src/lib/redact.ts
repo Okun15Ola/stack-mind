@@ -270,7 +270,9 @@ function buildBachsModelInput(stall: StallForModel, failureCode: string | null, 
     decline_code: str(failureCode),
     amount_minor_units: num(stall.amount),
     currency: str(stall.currency),
-    payment_channel: str(p.payment_method_type) ?? str(p.payment_method) ?? str(p.channel),
+    // ngn_card, ngn_bank_transfer, usd_card: a bank transfer that never
+    // arrived and a declined card are different stories.
+    payment_channel: str(obj(p.payment_method)?.type) ?? str(p.payment_method) ?? str(p.channel),
     is_subscription_renewal: false,
     card: section(null as { type: string | null; brand: string | null; bank: string | null; country_code: string | null } | null, UNAVAILABLE.bachsCard),
     checkout: section(null as CheckoutLogFields | null, UNAVAILABLE.bachsCheckout, { provenance: "provider_relayed" as const }),
