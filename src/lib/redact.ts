@@ -132,6 +132,10 @@ export const UNAVAILABLE = {
   card: "Paystack returned no card details for this transaction. This is a gap in our data, not evidence about the buyer either way.",
   stripeCheckout:
     "Stripe keeps no record of what the buyer did on its checkout page. This is a gap in our data, not evidence that the buyer did or did not attempt payment.",
+  bachsCheckout:
+    "Bachs keeps no record we can read of what the buyer did on its checkout page. This is a gap in our data, not evidence that the buyer did or did not attempt payment.",
+  bachsCard:
+    "Bachs's payment list carries no card details. This is a gap in our data, not evidence about the buyer either way.",
   stripeCard:
     "Stripe returned no card details for this payment (a Checkout Session that expired carries none). This is a gap in our data, not evidence about the buyer either way.",
 } as const;
@@ -147,10 +151,11 @@ type CheckoutLogFields = {
 export type ModelInput = {
   // Set only for a non-Paystack stall, so a Paystack input is exactly what it
   // was before Stripe existed. Picks the system prompt (systemPromptFor).
-  provider?: "stripe";
+  provider?: "stripe" | "bachs";
   // Paystack's gateway_response. Always null for Stripe.
   gateway_response: string | null;
-  // Stripe's failure code (decline_code, else Stripe's error code). Stripe only.
+  // Stripe's failure code (decline_code, else Stripe's error code), or Bachs's
+  // (the payment's substatus). Stripe and Bachs only.
   decline_code?: string | null;
   amount_minor_units: number | null;
   currency: string | null;
@@ -192,9 +197,10 @@ export function buildModelInput(
   stall: StallForModel,
   gatewayResponse: string | null,
   trail: TrailSelection = { kind: "no_ref" },
-  provider: "paystack" | "stripe" = "paystack",
+  provider: "paystack" | "stripe" | "bachs" = "paystack",
 ): ModelInput {
   if (provider === "stripe") return buildStripeModelInput(stall, gatewayResponse, trail);
+  if (provider === "bachs") return buildBachsModelInput(stall, gatewayResponse, trail);
   const tx = transactionFromPayload(stall.payload);
   const auth = obj(tx.authorization);
   const log = obj(tx.log);
@@ -253,6 +259,25 @@ function buildStripeModelInput(stall: StallForModel, failureCode: string | null,
   };
 }
 
+// A Bachs stall: a finalyear.ng payment that ended unpaid, stored as Bachs
+// returned it. Same allowlist discipline: only these fields, never the payload
+// as a whole. `failureCode` is Bachs's substatus, never free text.
+function buildBachsModelInput(stall: StallForModel, failureCode: string | null, trail: TrailSelection): ModelInput {
+  const p = obj(stall.payload) ?? {};
+  return {
+    provider: "bachs",
+    gateway_response: null,
+    decline_code: str(failureCode),
+    amount_minor_units: num(stall.amount),
+    currency: str(stall.currency),
+    payment_channel: str(p.payment_method_type) ?? str(p.payment_method) ?? str(p.channel),
+    is_subscription_renewal: false,
+    card: section(null as { type: string | null; brand: string | null; bank: string | null; country_code: string | null } | null, UNAVAILABLE.bachsCard),
+    checkout: section(null as CheckoutLogFields | null, UNAVAILABLE.bachsCheckout, { provenance: "provider_relayed" as const }),
+    behaviour_trail: behaviourTrailSection(trail),
+  };
+}
+
 // Identifiers the stall is known to carry. Used by the gate to catch leaks
 // that no pattern would, such as a customer's name, plus the stall's own
 // identifiers (its id, Paystack reference and transaction id).
@@ -303,6 +328,10 @@ export function knownIdentifiers(stall: {
     stripeBilling.name,
     stripeBilling.phone,
     metadata.userId,
+    // Bachs: the payment's own identifiers and buyer details.
+    tx.customer_name,
+    obj(tx.meta)?.user_id,
+    metadata.user_id,
   ];
   return [
     ...new Set(

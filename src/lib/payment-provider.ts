@@ -15,7 +15,7 @@
 
 // Every provider the code knows. The database check on stalls.provider
 // (0010_payment_provider.sql) lists the same values.
-export const PROVIDER_IDS = ["paystack", "stripe"] as const;
+export const PROVIDER_IDS = ["paystack", "stripe", "bachs"] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 
 export function isProviderId(v: unknown): v is ProviderId {

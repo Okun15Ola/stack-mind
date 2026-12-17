@@ -30,6 +30,11 @@ import {
   EXPECTED_STRIPE_ALLOWLIST,
   stripeGuardViolations,
   stripeEntrypointViolations,
+  BACHS_FILE,
+  BACHS_ENTRYPOINT_FILES,
+  EXPECTED_BACHS_ALLOWLIST,
+  bachsGuardViolations,
+  bachsEntrypointViolations,
   type SourceFile,
 } from "./guards";
 
@@ -327,6 +332,76 @@ describe("Stripe entrypoints: negative fixtures", () => {
     ["an entrypoint that never asks", [{ path: actPath, text: `const k = "nothing";` }]],
   ] as [string, SourceFile[]][]) {
     it(label, () => bites(stripeEntrypointViolations(files), label));
+  }
+});
+
+const BACHS_OK = `
+// bachs-http:begin
+const BACHS_HOST = "api.bachs.io";
+export async function bachsRequest(key, method, path) { return fetch(\`https://\${BACHS_HOST}\${path}\`); }
+// bachs-http:end
+export function bachsKeyFor() { return process.env.BACHS_FINALYEAR_SECRET_KEY; }
+export const get = (key) => bachsRequest<List<Session>>(key, "GET", "/v1/payments");
+`;
+
+describe("Bachs guard: negative fixtures", () => {
+  it("a well-formed client passes (so the fixtures below fail for the right reason)", () => {
+    assert.deepEqual(bachsGuardViolations([{ path: BACHS_FILE, text: BACHS_OK }]), []);
+  });
+  const inClient = (extra: string): SourceFile[] => [{ path: BACHS_FILE, text: BACHS_OK + extra }];
+  const cases: [string, SourceFile[]][] = [
+    ["markers missing", [{ path: BACHS_FILE, text: BACHS_OK.replace("// bachs-http:end", "") }]],
+    ["a second fetch in bachs.ts", inClient("export const x = () => fetch('https://example.com');")],
+    ["a POST through bachsRequest", inClient(`export const r = (k) => bachsRequest(k, "POST", "/v1/refunds");`)],
+    ["a DELETE through bachsRequest", inClient(`export const r = (k) => bachsRequest<X>(k, 'DELETE', "/v1/customers/cus_1");`)],
+    ["a method that isn't a literal", inClient(`export const r = (k, m) => bachsRequest(k, m, "/v1/payment_intents");`)],
+    ["the method on another line", inClient(`export const r = (k) => bachsRequest(\n  k,\n  "GET",\n  "/v1/payment_intents");`)],
+    ["the API host outside bachs-http", inClient(`const u = "https://api.bachs.io/v1/refunds";`)],
+    ["bachsRequest called from another file", [lib(`await bachsRequest(key, "GET", "/v1/payment_intents");`)]],
+    ["the key read in another file", [lib("const k = process.env.BACHS_FINALYEAR_SECRET_KEY;")]],
+    ["the key read by bracket in a script", [script(`const k = process.env["BACHS_FINALYEAR_SECRET_KEY"];`)]],
+    ["a secret key read anywhere else", [lib("const k = env.BACHS_SECRET_KEY;")]],
+    ["a direct call to the API host", [lib(`await fetch("https://api.bachs.io/v1/refunds", { method: "POST" });`)]],
+    ["the host split from the path", [script(`const base = "api.bachs.io"; await fetch(\`https://\${base}/v1/charges\`);`)]],
+    ["the Bachs SDK", [lib(`import Bachs from "bachs";`)]],
+    ["the Bachs SDK by require", [script(`const Bachs = require("bachs");`)]],
+    ["the Bachs SDK by dynamic import", [lib(`const { default: Bachs } = await import("bachs");`)]],
+  ];
+  for (const [label, files] of cases) it(label, () => bites(bachsGuardViolations(files), label));
+});
+
+describe("Bachs allowlist: negative fixtures", () => {
+  const ok = EXPECTED_BACHS_ALLOWLIST.map((e) => ({ method: e.split(" ")[0], name: e.slice(e.indexOf(" ") + 1) }));
+  it("the expected list passes", () => assert.deepEqual(allowlistViolations(ok, EXPECTED_BACHS_ALLOWLIST), []));
+  for (const [label, entries] of [
+    ["a non-GET entry", [{ method: "POST", name: "list payments" }]],
+    ["an added read", [...ok, { method: "GET", name: "list customers" }]],
+    ["an added write", [...ok, { method: "POST", name: "create charge" }]],
+    ["an entry removed", ok.slice(1)],
+  ] as const) {
+    it(label, () => bites(allowlistViolations(entries, EXPECTED_BACHS_ALLOWLIST), label));
+  }
+});
+
+describe("Bachs entrypoints: negative fixtures", () => {
+  const [pollerPath] = Object.keys(BACHS_ENTRYPOINT_FILES);
+  const actPath = Object.keys(BACHS_ENTRYPOINT_FILES).find((p) => BACHS_ENTRYPOINT_FILES[p] === "act")!;
+  it("each entrypoint asking under its own name passes", () => {
+    assert.deepEqual(
+      bachsEntrypointViolations([
+        { path: pollerPath, text: `key = bachsKeyFor("bachs-poller");` },
+        { path: actPath, text: `providers.bachs = bachsProvider(bachsKeyFor("act"));` },
+      ]),
+      [],
+    );
+  });
+  for (const [label, files] of [
+    ["the key asked for outside an entrypoint", [lib(`const k = bachsKeyFor("act");`)]],
+    ["the poller asking as act", [{ path: pollerPath, text: `key = bachsKeyFor("act");` }]],
+    ["a name that isn't a literal", [{ path: pollerPath, text: `key = bachsKeyFor(name);` }]],
+    ["an entrypoint that never asks", [{ path: actPath, text: `const k = "nothing";` }]],
+  ] as [string, SourceFile[]][]) {
+    it(label, () => bites(bachsEntrypointViolations(files), label));
   }
 });
 

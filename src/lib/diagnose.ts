@@ -1,6 +1,7 @@
 import { ModelRefusedError, ModelUnparseableError, getDiagnosisModel, type DiagnosisModel, type ModelRefusal } from "@/lib/diagnosis-model";
 import { RULES_MODEL_ID, classifyGatewayResponse } from "@/lib/gateway-rules";
 import { STRIPE_RULES_MODEL_ID, classifyStripeFailure } from "@/lib/stripe-rules";
+import { BACHS_RULES_MODEL_ID, classifyBachsFailure } from "@/lib/bachs-rules";
 import { JOIN_TAIL_MS, selectTrailEvents, trailRefsFromTransaction, trailSources, type TrailSources, type StoredEvent, type TrailRefs, type TrailSelection } from "@/lib/behaviour/trail";
 import { evidenceGaps, type EvidenceGap } from "@/lib/evidence";
 import { firstHandEvidence, type FirstHandType } from "@/lib/first-hand";
@@ -47,7 +48,7 @@ export type StallForDiagnosis = StallForModel & {
   merchant_id: string;
   status: string;
   customer_identifier: string | null;
-  // Stripe's failure code at ingest (null for Paystack, which has none).
+  // Stripe's or Bachs's failure code at ingest (null for Paystack, which has none).
   error_code?: string | null;
   // When the transaction was created. Needed to join the behaviour trail.
   stalled_at?: string | null;
@@ -208,7 +209,7 @@ export const RULES_FOR: Record<
   {
     modelId: string;
     classify: (raw: string | null) => RuleClassification | null;
-    fact: "gatewayRulesReason" | "stripeRulesReason";
+    fact: "gatewayRulesReason" | "stripeRulesReason" | "bachsRulesReason";
     // The raw failure reason as stored at ingest, for when re-verification
     // returned none (PaymentProvider.rawFailureReason, without a key).
     stored: (row: StallForDiagnosis) => string | null;
@@ -216,6 +217,7 @@ export const RULES_FOR: Record<
 > = {
   paystack: { modelId: RULES_MODEL_ID, classify: classifyGatewayResponse, fact: "gatewayRulesReason", stored: (r) => r.gateway_response },
   stripe: { modelId: STRIPE_RULES_MODEL_ID, classify: classifyStripeFailure, fact: "stripeRulesReason", stored: (r) => r.error_code ?? null },
+  bachs: { modelId: BACHS_RULES_MODEL_ID, classify: classifyBachsFailure, fact: "bachsRulesReason", stored: (r) => r.error_code ?? null },
 };
 
 function assertFresh(stall: VerifiedStall, now: Date): void {

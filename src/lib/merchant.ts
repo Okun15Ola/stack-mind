@@ -38,3 +38,10 @@ export function paystackMerchantId(env: Record<string, string | undefined> = pro
 export function stripeMerchantId(env: Record<string, string | undefined> = process.env): string {
   return merchantIdFrom(STRIPE_MERCHANT_FLAG, env);
 }
+
+// The Bachs account belongs to one merchant (finalyear.ng).
+export const BACHS_MERCHANT_FLAG = "BACHS_MERCHANT_ID";
+
+export function bachsMerchantId(env: Record<string, string | undefined> = process.env): string {
+  return merchantIdFrom(BACHS_MERCHANT_FLAG, env);
+}

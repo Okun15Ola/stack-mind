@@ -9,7 +9,7 @@ import type { Outcome } from "@/lib/reasons";
 // actions may run on browser evidence.
 //
 // First-hand means a payment provider's field Opada fetched itself over the
-// API (Paystack or Stripe), or a server_observed behaviour event. Browser-originated evidence
+// API (Paystack, Stripe or Bachs), or a server_observed behaviour event. Browser-originated evidence
 // never qualifies alone: server_relayed and client events, and Paystack's
 // provider-relayed checkout log, are not in this table and never may be
 // (tests/guards.ts fails if they are).
@@ -34,6 +34,10 @@ export const FIRST_HAND_TYPES = [
   // matched the same reason. Same reasoning as above: generic_decline says
   // nothing about a card, so it never corroborates a model's CARD_FAILING.
   "stripe:decline_code",
+  // Bachs's failure code (the payment's substatus), fetched by Opada, counted
+  // ONLY when the Bachs rules (src/lib/bachs-rules.ts) matched the same
+  // reason. "declined" names no reason, so it never corroborates the model.
+  "bachs:substatus",
   // The merchant's server received the buyer's question (a form submission).
   "server_observed:question_asked",
 ] as const;
@@ -44,9 +48,9 @@ export type FirstHandType = (typeof FIRST_HAND_TYPES)[number];
 // server_observed payment_started or checkout_started is first-hand that the
 // checkout happened, not evidence for any reason, so likewise.
 export const FIRST_HAND_FOR_REASON: Record<Outcome, readonly FirstHandType[]> = {
-  CARD_FAILING: ["paystack:gateway_response", "stripe:decline_code"],
-  NO_FUNDS_NOW: ["paystack:gateway_response", "stripe:decline_code"],
-  PROVIDER_DOWN: ["paystack:gateway_response", "stripe:decline_code"],
+  CARD_FAILING: ["paystack:gateway_response", "stripe:decline_code", "bachs:substatus"],
+  NO_FUNDS_NOW: ["paystack:gateway_response", "stripe:decline_code", "bachs:substatus"],
+  PROVIDER_DOWN: ["paystack:gateway_response", "stripe:decline_code", "bachs:substatus"],
   UNANSWERED_QUESTION: ["server_observed:question_asked"],
   // Trust is a browser-side state: nothing a server or Paystack observes
   // bears on it today. Standing actions only.
@@ -65,6 +69,8 @@ export type EvidenceFacts = {
   // Likewise for Stripe: the reason the Stripe rules matched on Stripe's
   // failure code, or null. Never the model's. Optional: absent is null.
   stripeRulesReason?: Outcome | null;
+  // Likewise for Bachs. Optional: absent is null.
+  bachsRulesReason?: Outcome | null;
   trailEvents: readonly Pick<StoredEvent, "type" | "source" | "properties">[];
 };
 
@@ -74,6 +80,8 @@ function present(type: FirstHandType, reason: Outcome, facts: EvidenceFacts): bo
       return facts.gatewayRulesReason === reason;
     case "stripe:decline_code":
       return (facts.stripeRulesReason ?? null) === reason;
+    case "bachs:substatus":
+      return (facts.bachsRulesReason ?? null) === reason;
     case "server_observed:question_asked":
       return facts.trailEvents.some((e) => e.type === "question_asked" && e.source === "server_observed");
   }

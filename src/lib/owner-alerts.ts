@@ -20,7 +20,7 @@ export type AlertNote = {
 const ALERTABLE = new Set([
   "sent", "dry_run_recorded", "send_failed", "contact_cap", "opted_out", "no_email",
   "insufficient_evidence", "no_rule", "band_never", "below_confidence_floor",
-  "ask_once_needs_first_hand", "ask_once_needs_owner", "unknown_outcome",
+  "ask_once_needs_first_hand", "ask_once_needs_owner", "unknown_outcome", "aged_out",
 ]);
 
 export function shouldAlert(outcome: string): boolean {
@@ -58,6 +58,7 @@ function what(outcome: string, note: AlertNote): string {
     case "band_never": return "Didn't message them: your rules say never to act on this reason.";
     case "ask_once_needs_first_hand":
     case "ask_once_needs_owner": return "Didn't message them: this needs your approval first.";
+    case "aged_out": return "Didn't message them: the payment passed 48 hours before Kemi could reach them (she only sends 8am to 8pm). Worth a personal follow-up if it matters.";
     default: return "Didn't message them.";
   }
 }

@@ -47,6 +47,12 @@ export const MAX_STALLS_PER_RUN = 10;
 export const FOLLOW_UP_EVERY_MS = 2 * 60 * 60_000;
 export const FOLLOW_UP_WINDOW_MS = 5 * 24 * 60 * 60_000;
 export const MAX_FOLLOW_UPS_PER_RUN = 15;
+// Stalls that passed MAX_STALL_AGE_MS without Kemi ever deciding on them (the
+// age limit ran out in quiet hours, or every run before it failed to verify
+// or diagnose). The owner hears about each once, up to this long after it
+// stalled. Reads and alerts only: never contacts the buyer.
+export const AGED_OUT_ALERT_WINDOW_MS = 24 * 60 * 60_000;
+export const MAX_AGED_OUT_ALERTS_PER_RUN = 10;
 
 export type ActStall = {
   id: string;
@@ -105,6 +111,9 @@ export interface ActStore {
   claimOwnerAlert?(stallId: string, kind: "stall" | "recovery"): Promise<boolean>;
   releaseOwnerAlert?(stallId: string, kind: "stall" | "recovery"): Promise<void>;
   wasContacted?(stallId: string): Promise<boolean>;
+  // Open, in-scope stalls that stalled in [from, to] and were never alerted
+  // on. Optional so test fakes can omit it.
+  agedOutStalls?(merchantId: string, prefix: string, from: Date, to: Date, limit: number): Promise<ActStall[]>;
 }
 
 export type FollowUpStall = {
@@ -197,6 +206,7 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
 
   for (const profile of profiles) {
     await followUp(profile);
+    await alertAgedOut(profile);
     if (!withinSendingHours(start, profile)) {
       merchants[profile.merchant_id] = "quiet_hours";
       continue;
@@ -275,6 +285,37 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
       text: a.text,
       html: a.html,
     });
+  }
+
+  // Tell the owner about stalls Kemi never reached before they aged out. Runs
+  // in quiet hours too: it emails the owner, never the buyer. Re-verified
+  // first, so a payment that came in is never reported as unfinished; a
+  // verify error skips it for this run.
+  async function alertAgedOut(profile: MerchantProfile): Promise<void> {
+    if (!profile.owner_alert_email || !store.agedOutStalls || !store.claimOwnerAlert) return;
+    let stalls: ActStall[];
+    try {
+      stalls = await store.agedOutStalls(
+        profile.merchant_id,
+        profile.reference_prefix,
+        new Date(start.getTime() - MAX_STALL_AGE_MS - AGED_OUT_ALERT_WINDOW_MS),
+        new Date(start.getTime() - MAX_STALL_AGE_MS),
+        MAX_AGED_OUT_ALERTS_PER_RUN,
+      );
+    } catch (err) {
+      log(`[act] aged-out stalls for ${profile.merchant_id} not loaded (${err instanceof Error ? err.message : "unknown error"})`);
+      return;
+    }
+    for (const stall of stalls) {
+      if (stall.merchant_id !== profile.merchant_id || !stall.provider_reference.startsWith(profile.reference_prefix)) continue;
+      try {
+        if ((await reverify(stall)).outcome === "resolved") continue;
+      } catch {
+        continue;
+      }
+      const diagnosis = await store.loadDiagnosis(stall.id).catch(() => null);
+      await alertStall(profile, stall, "aged_out", { reason: diagnosis?.reason });
+    }
   }
 
   // Re-check open stalls so a later payment is noticed (recovery tracking).
@@ -535,6 +576,21 @@ export function supabaseActStore(): ActStore {
       const { data, error } = await db().from("actions").select("status").eq("id", id).single<{ status: string }>();
       if (error) throw new Error(`act action status: ${error.message}`);
       return data.status;
+    },
+    async agedOutStalls(merchantId, prefix, from, to, limit) {
+      const { data, error } = await db()
+        .from("stalls")
+        .select("id, merchant_id, provider, provider_reference, status, amount, currency, customer_identifier, stalled_at")
+        .eq("merchant_id", merchantId)
+        .in("status", ["new", "diagnosed"])
+        .is("owner_alerted_at", null)
+        .like("provider_reference", likePrefix(prefix))
+        .gte("stalled_at", from.toISOString())
+        .lte("stalled_at", to.toISOString())
+        .order("stalled_at", { ascending: true })
+        .limit(limit);
+      if (error) throw new Error(`act aged-out: ${error.message}`);
+      return (data ?? []) as ActStall[];
     },
     async followUpStalls(merchantId, prefix, since, checkedBefore, limit) {
       const { data, error } = await db()

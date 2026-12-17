@@ -694,4 +694,31 @@ describe("owner alerts", () => {
     assert.equal(alerts[0].subject, "PassMate: ₦7,000 payment completed");
     assert.match(alerts[0].text, /paid after Kemi's message/);
   });
+
+  it("tells the owner about a payment that aged out before Kemi reached it, once, quiet hours or not", async () => {
+    const old = stall({ id: "stall-7", provider_reference: "pm_old", stalled_at: "2026-12-09T07:00:00Z" });
+    const f = fakes({ profile: OWNER, stalls: [], diagnosis: diag({ reason: "INSUFFICIENT_EVIDENCE" }) });
+    const { deps } = withAlerts(f, ENV, { agedOutStalls: async () => [old] });
+    const night = { ...deps, now: () => new Date("2026-12-11T23:30:00Z") };
+    await runAct(NO_PROVIDERS, night);
+    await runAct(NO_PROVIDERS, night);
+    const alerts = toOwner(f);
+    assert.equal(alerts.length, 1);
+    assert.match(alerts[0].text, /passed 48 hours before Kemi could reach them/);
+    assert.match(alerts[0].text, /Reference: pm_old/);
+    assert.equal(f.inserted.length, 0);
+    assert.ok(f.sent.every((e) => e.to === "owner@example.com"));
+  });
+
+  it("never reports an aged-out payment that has since been paid, or one outside the product", async () => {
+    const paid = fakes({ profile: OWNER, stalls: [] });
+    const a = withAlerts(paid, ENV, { agedOutStalls: async () => [stall({ id: "stall-8" })] });
+    await runAct(NO_PROVIDERS, { ...a.deps, reverify: async () => ({ outcome: "resolved", stallId: "stall-8", paidReference: "pm_abc" }) as ReverifyResult });
+    assert.equal(toOwner(paid).length, 0);
+
+    const other = fakes({ profile: OWNER, stalls: [] });
+    const b = withAlerts(other, ENV, { agedOutStalls: async () => [stall({ id: "stall-x", provider_reference: "sc_abc" }), stall({ id: "stall-y", merchant_id: "wingschess" })] });
+    await runAct(NO_PROVIDERS, b.deps);
+    assert.equal(toOwner(other).length, 0);
+  });
 });
