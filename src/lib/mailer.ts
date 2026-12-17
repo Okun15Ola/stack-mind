@@ -16,6 +16,10 @@ export type OutgoingEmail = {
   html: string;
   // Buyer messages always carry one; owner alerts don't.
   unsubscribeUrl?: string;
+  // Whose buyer this is. A merchant with its own SMTP login (below) sends
+  // through it, so its mail leaves from its own domain's mail server. Unset
+  // (owner alerts): the default login.
+  merchantId?: string;
 };
 
 export interface Mailer {
@@ -23,6 +27,30 @@ export interface Mailer {
 }
 
 export class MailerNotConfiguredError extends Error {}
+
+type SmtpLogin = { host: string; port: number; user: string; pass: string; from: string };
+
+// The env prefix for a merchant's own SMTP login: OPADA_SMTP_<MERCHANT>_HOST,
+// _PORT, _USER, _PASS (and optionally OPADA_MAIL_FROM_<MERCHANT>). For
+// finalyear.ng, whose mail is on Purelymail: OPADA_SMTP_FINALYEAR_HOST=smtp.purelymail.com.
+export function merchantSmtpPrefix(merchantId: string): string {
+  return `OPADA_SMTP_${merchantId.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
+}
+
+function merchantLogin(merchantId: string, env: Record<string, string | undefined>): SmtpLogin | null {
+  const prefix = merchantSmtpPrefix(merchantId);
+  const host = env[`${prefix}_HOST`];
+  const user = env[`${prefix}_USER`];
+  const pass = env[`${prefix}_PASS`];
+  if (!host && !user && !pass) return null;
+  if (!host || !user || !pass) {
+    // Half a login would silently fall back to the default server, which
+    // can't send as this merchant's domain. Refuse instead.
+    throw new MailerNotConfiguredError(`${prefix}_HOST, _USER and _PASS must all be set, or none`);
+  }
+  const from = env[`OPADA_MAIL_FROM_${merchantId.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`] || user;
+  return { host, port: Number(env[`${prefix}_PORT`] || 465), user, pass, from };
+}
 
 export function smtpMailer(env: Record<string, string | undefined> = process.env): Mailer {
   const host = env.OPADA_SMTP_HOST;
@@ -32,14 +60,24 @@ export function smtpMailer(env: Record<string, string | undefined> = process.env
   if (!host || !user || !pass || !from) {
     throw new MailerNotConfiguredError("OPADA_SMTP_HOST, OPADA_SMTP_USER, OPADA_SMTP_PASS and OPADA_MAIL_FROM must be set to send");
   }
-  const port = Number(env.OPADA_SMTP_PORT || 465);
-  const transport = nodemailer.createTransport({ host, port, secure: port === 465, auth: { user, pass } });
+  const fallback: SmtpLogin = { host, port: Number(env.OPADA_SMTP_PORT || 465), user, pass, from };
+  const transports = new Map<string, ReturnType<typeof nodemailer.createTransport>>();
+  const transportFor = (login: SmtpLogin) => {
+    const key = `${login.host}:${login.port}:${login.user}`;
+    let t = transports.get(key);
+    if (!t) {
+      t = nodemailer.createTransport({ host: login.host, port: login.port, secure: login.port === 465, auth: { user: login.user, pass: login.pass } });
+      transports.set(key, t);
+    }
+    return t;
+  };
 
   return {
     async send(email) {
+      const login = (email.merchantId ? merchantLogin(email.merchantId, env) : null) ?? fallback;
       try {
-        const info = await transport.sendMail({
-          from: { name: email.fromName, address: email.fromAddress || from },
+        const info = await transportFor(login).sendMail({
+          from: { name: email.fromName, address: email.fromAddress || login.from },
           to: email.to,
           replyTo: email.replyTo,
           subject: email.subject,

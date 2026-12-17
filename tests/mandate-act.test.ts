@@ -257,6 +257,8 @@ describe("runAct", () => {
     assert.equal(f.sent[0].to, "buyer@example.com");
     // No branding set: exactly what PassMate always had.
     assert.equal(f.sent[0].fromAddress, null);
+    // Sent through the merchant's own SMTP login when it has one.
+    assert.equal(f.sent[0].merchantId, "okunola");
     assert.ok(f.sent[0].unsubscribeUrl!.startsWith("https://opada.example/api/v1/unsubscribe?t="));
     assert.match(f.sent[0].text, /card, transfer or USSD/);
     assert.deepEqual(f.patches.map((p) => p.status), ["executing", "succeeded"]);
