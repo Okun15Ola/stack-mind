@@ -16,6 +16,7 @@ const store: JourneyStore = {
       subject_ref: c.subject_ref,
       email: c.email,
       signed_up_at: c.signed_up_at,
+      occurred_at: c.occurred_at,
       exam_date: c.exam_date,
       last_reported_at: now.toISOString(),
     }));
