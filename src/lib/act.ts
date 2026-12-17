@@ -1,4 +1,4 @@
-import { CONTACT_CAP, emailHash, emailOrNull, unsubscribeUrl, withinSendingHours } from "@/lib/contact";
+import { CONTACT_CAP, emailHash, emailOrNull, unsubscribeUrl, whyUrls, withinSendingHours } from "@/lib/contact";
 import { diagnoseStall } from "@/lib/diagnose";
 import { smtpMailer, type Mailer } from "@/lib/mailer";
 import { decide, validFallback, validRules, type DiagnosisForMandate, type MandateRule, type NoActionReason, type RemedyType } from "@/lib/mandate";
@@ -464,7 +464,8 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
     if (!wa && !email) return "no_email";
     notes.set(stall.id, { ...notes.get(stall.id), channel: wa ? "whatsapp" : "email" });
     const unsub = emailKey ? unsubscribeUrl(emailKey, env, profile.unsubscribe_base_url ?? null) : null;
-    const email_ = !wa && email && unsub ? renderRemedy(rule.remedy_type, profile, stall, unsub) : null;
+    const why = !wa && email && unsub ? whyUrls(stall.id, env, profile.unsubscribe_base_url ?? null) : [];
+    const email_ = !wa && email && unsub ? renderRemedy(rule.remedy_type, profile, stall, unsub, why) : null;
 
     const actionId = await store.insertAction({
       stall_id: stall.id,
@@ -685,7 +686,7 @@ export function supabaseActStore(): ActStore {
     async digestStalls(merchantId, prefix, from, to) {
       const { data, error } = await db()
         .from("stalls")
-        .select("amount, currency, status, resolved_at, diagnoses(reason, created_at), actions(mode, status, executed_at, created_at)")
+        .select("amount, currency, status, resolved_at, diagnoses(reason, created_at), actions(mode, status, executed_at, created_at), buyer_feedback(answer)")
         .eq("merchant_id", merchantId)
         .like("provider_reference", likePrefix(prefix))
         .gte("stalled_at", from.toISOString())
@@ -696,6 +697,8 @@ export function supabaseActStore(): ActStore {
         amount: number | null; currency: string | null; status: string; resolved_at: string | null;
         diagnoses: { reason: string; created_at: string }[] | null;
         actions: { mode: "dry_run" | "live"; status: string; executed_at: string | null; created_at: string }[] | null;
+        // One-to-one (stall_id is the key), so PostgREST returns an object or null.
+        buyer_feedback: { answer: string } | { answer: string }[] | null;
       };
       const byTime = <T extends { created_at: string }>(xs: T[] | null) => [...(xs ?? [])].sort((a, b) => a.created_at.localeCompare(b.created_at));
       return ((data ?? []) as Row[]).map((r) => ({
@@ -705,6 +708,7 @@ export function supabaseActStore(): ActStore {
         resolved_at: r.resolved_at,
         reason: byTime(r.diagnoses).at(-1)?.reason ?? null,
         action: byTime(r.actions)[0] ?? null,
+        answer: (Array.isArray(r.buyer_feedback) ? r.buyer_feedback[0] : r.buyer_feedback)?.answer ?? null,
       }));
     },
     async claimDigest(merchantId, weekStart) {

@@ -62,6 +62,56 @@ export function unsubscribeUrl(
   return `${base}/api/v1/unsubscribe?t=${encodeURIComponent(unsubscribeToken(hash, env))}`;
 }
 
+// --- One-tap "why didn't you finish?" (migration 0020) -----------------------
+//
+// The token names the stall, not the buyer, signed with the same secret under
+// its own purpose, so an unsubscribe token can't be replayed as feedback or
+// the other way round.
+
+export const WHY_ANSWERS = ["price", "payment", "looking", "other"] as const;
+export type WhyAnswer = (typeof WHY_ANSWERS)[number];
+export const WHY_LABELS: Record<WhyAnswer, string> = {
+  price: "Too expensive",
+  payment: "Payment problem",
+  looking: "Just looking",
+  other: "Something else",
+};
+
+const STALL_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+function whyMac(stallId: string, key: string): string {
+  return createHmac("sha256", key).update(`why.${stallId}`).digest("base64url");
+}
+
+export function whyToken(stallId: string, env: Record<string, string | undefined> = process.env): string {
+  return `${stallId}.${whyMac(stallId, secret(env))}`;
+}
+
+export function verifyWhyToken(token: string | null, env: Record<string, string | undefined> = process.env): string | null {
+  if (!token) return null;
+  const m = token.match(/^([0-9a-f-]{36})\.([A-Za-z0-9_-]{43})$/);
+  if (!m || !STALL_ID.test(m[1])) return null;
+  const expected = Buffer.from(whyMac(m[1], secret(env)));
+  const given = Buffer.from(m[2]);
+  return expected.length === given.length && timingSafeEqual(expected, given) ? m[1] : null;
+}
+
+export function isWhyAnswer(v: unknown): v is WhyAnswer {
+  return typeof v === "string" && (WHY_ANSWERS as readonly string[]).includes(v);
+}
+
+// One link per answer, on the same origin as the unsubscribe link.
+export function whyUrls(
+  stallId: string,
+  env: Record<string, string | undefined> = process.env,
+  merchantBase: string | null = null,
+): { answer: WhyAnswer; label: string; url: string }[] {
+  const base = (merchantBase || env.OPADA_PUBLIC_URL)?.replace(/\/+$/, "");
+  if (!base || !base.startsWith("https://")) throw new Error("OPADA_PUBLIC_URL (or the merchant's unsubscribe_base_url) must be an https address");
+  const t = encodeURIComponent(whyToken(stallId, env));
+  return WHY_ANSWERS.map((answer) => ({ answer, label: WHY_LABELS[answer], url: `${base}/api/v1/feedback?t=${t}&r=${answer}` }));
+}
+
 // --- Quiet hours -------------------------------------------------------------
 
 export function localHour(now: Date, timezone: string): number {

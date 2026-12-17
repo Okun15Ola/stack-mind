@@ -93,6 +93,8 @@ export function renderRemedy(
   profile: Pick<MerchantProfile, "display_name" | "sender_name" | "retry_url" | "retry_note">,
   stall: { amount: number | null; currency: string | null },
   unsubscribeUrl: string,
+  // One-tap "why didn't you finish?" links; omitted, the email has none.
+  why: readonly { label: string; url: string }[] = [],
 ): RemedyEmail {
   const amount = formatAmount(stall.amount, stall.currency);
   const note = profile.retry_note?.trim() || null;
@@ -101,7 +103,9 @@ export function renderRemedy(
   const sign = profile.sender_name;
   const stop = "Don't want these emails? Unsubscribe";
 
-  const text = ["Hi,", "", ...lines.flatMap((l) => [l, ""]), `${button}: ${link}`, "", sign, "", `${stop}: ${unsubscribeUrl}`].join("\n");
+  const ask = "Not buying right now? One tap tells us why:";
+  const whyText = why.length > 0 ? ["", ask, ...why.map((w) => `${w.label}: ${w.url}`)] : [];
+  const text = ["Hi,", "", ...lines.flatMap((l) => [l, ""]), `${button}: ${link}`, "", sign, ...whyText, "", `${stop}: ${unsubscribeUrl}`].join("\n");
 
   const p = (s: string) => `<p style="margin:0 0 14px;font:15px/1.55 Arial,sans-serif;color:#0F2A28">${escapeHtml(s)}</p>`;
   const html = [
@@ -110,6 +114,14 @@ export function renderRemedy(
     ...lines.map(p),
     `<p style="margin:22px 0"><a href="${escapeHtml(link)}" style="background:#0F766E;color:#fff;text-decoration:none;padding:12px 20px;border-radius:8px;font:600 15px Arial,sans-serif;display:inline-block">${escapeHtml(button)}</a></p>`,
     p(sign),
+    ...(why.length > 0
+      ? [
+          `<p style="margin:24px 0 8px;font:13px Arial,sans-serif;color:#4B6260">${escapeHtml(ask)}</p>`,
+          `<p style="margin:0">${why
+            .map((w) => `<a href="${escapeHtml(w.url)}" style="display:inline-block;margin:0 6px 6px 0;padding:7px 12px;border:1px solid #c9d6d4;border-radius:16px;color:#0F2A28;text-decoration:none;font:13px Arial,sans-serif">${escapeHtml(w.label)}</a>`)
+            .join("")}</p>`,
+        ]
+      : []),
     `<p style="margin:28px 0 0;font:12px Arial,sans-serif;color:#6b7c7a"><a href="${escapeHtml(unsubscribeUrl)}" style="color:#6b7c7a">${escapeHtml(stop)}</a></p>`,
     `</div>`,
   ].join("");
