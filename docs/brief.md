@@ -79,7 +79,7 @@ From that moment, discounting under those conditions is part of Standing. She ne
 
 It is also the honest answer to the abuse question. Kemi is powerful, but she is powerful inside a box the owner built one decision at a time.
 
-**Ask once needs first-hand evidence for the reason.** An Ask once action may only run when the diagnosis rests on at least one fact Opada observed first-hand for that reason: a payment provider's field Opada fetched itself (Paystack or Stripe), or an event the merchant's own server saw. Browser-reported evidence can drive Standing actions, never Ask once. Provenance limits what Kemi may *do*, never what she may *conclude*. The rules and their reasoning are in `AGENTS.md`; the per-reason table is `src/lib/first-hand.ts`.
+**Ask once needs first-hand evidence for the reason.** An Ask once action may only run when the diagnosis rests on at least one fact Opada observed first-hand for that reason: a payment provider's field Opada fetched itself (Paystack, Stripe or Bachs), or an event the merchant's own server saw. Browser-reported evidence can drive Standing actions, never Ask once. Provenance limits what Kemi may *do*, never what she may *conclude*. The rules and their reasoning are in `AGENTS.md`; the per-reason table is `src/lib/first-hand.ts`.
 
 ## Why it is safe to run unattended
 
@@ -99,7 +99,7 @@ Three further constraints hold regardless of what the model concludes:
 
 - Every action is re-checked against the payment gateway immediately before it fires. If the customer has paid in the meantime, nothing is sent. Nobody is ever chased for money they already paid.
 - When Kemi can't tell why a payment stopped (`INSUFFICIENT_EVIDENCE`), she does nothing, unless the owner has set a fallback: one neutral "your payment didn't finish, here's the link" message, the only one that fits every reason. Same caps, opt-outs, hours and re-checks as every other action.
-- The owner can ask to be told: one email per unfinished payment Kemi handles (what she found and what she did), and one when it gets paid. Set per product.
+- The owner can ask to be told: one email per unfinished payment Kemi handles (what she found and what she did), and one when it gets paid. Set per product. A payment that passes 48 hours before Kemi can reach the buyer (for example overnight) gets one email too, so nothing goes unmentioned.
 - Every action starts in dry-run. The owner sees exactly what would have been sent before anything goes live. Live sending is switched on per Mandate rule, by the owner, after reviewing its dry-run actions; the database refuses a live action on a rule that hasn't been signed off.
 - Every buyer can opt out from a link in each email, and is never contacted again.
 - Every customer has a cap on how often they can be contacted, and it cannot be raised by any permission.
@@ -240,6 +240,7 @@ The merchant sees one thing: money that was going to vanish comes back, with a l
 | --- | --- |
 | Paystack | The money trail for PassMate: transactions read by a polling sweep of the Transactions API, re-verified before any diagnosis or action. Read-only endpoints only (see `AGENTS.md`). |
 | Stripe | The money trail for Wings Chess: Checkout Sessions that expired unpaid, and failed one-off PaymentIntents, read by a polling sweep with a restricted read-only key and re-verified on Stripe before any diagnosis or action. Subscription charges are left to Stripe's own retries and emails, so a buyer is never chased twice. |
+| Bachs | The money trail for finalyear.ng: word top-ups (`words_` references) that ended unpaid (failed, expired or abandoned), read by a polling sweep of the payments list with a key scoped to Payments → Read, and re-verified on Bachs before any diagnosis or action. A buyer who came back and paid a new top-up of the same amount is never chased. finalyear.ng's own Bachs webhook is never touched. Its Mandate starts in dry-run. |
 | Groq | The diagnosis model, behind a provider seam, for stalls the deterministic gateway rules can't classify. Sees a redacted view with no customer identity. |
 | Supabase | Postgres for stalls, diagnoses and the behaviour trail, with row-level security on and a scheduled purge enforcing 30-day trail retention. |
 | Vercel | Hosts the app and the behaviour-trail ingest endpoint. |

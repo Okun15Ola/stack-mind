@@ -165,6 +165,85 @@ export function stripeEntrypointViolations(files: SourceFile[]): string[] {
   return out;
 }
 
+// --- Bachs: every call goes through bachsRequest(), GET only ------------------
+// A Bachs secret key can charge and pay out. Opada uses a key scoped to
+// Payments → Read, and on top of that: one fetch, inside bachs-http in
+// src/lib/bachs.ts; bachsRequest() only from that file and only with a
+// literal "GET"; no Bachs SDK (it would bypass the allowlist); the key's
+// variable named nowhere else.
+
+export const BACHS_FILE = join("src", "lib", "bachs.ts");
+const BACHS_KEY_NAMES = /\bBACHS_[A-Z_]*(?:SECRET|API)_KEY\b/;
+
+export function bachsGuardViolations(files: SourceFile[]): string[] {
+  const out: string[] = [];
+  for (const file of files) {
+    const isClient = file.path === BACHS_FILE;
+    let scanned = file.text;
+    if (isClient) {
+      const outside = withoutBlock(file.text, "bachs-http");
+      if (outside === null) {
+        out.push(`${file.path}: bachs-http:begin/end markers missing`);
+        continue;
+      }
+      scanned = outside;
+      const fetches = (file.text.match(/\bfetch\s*\(/g) ?? []).length;
+      if (fetches !== 1) out.push(`${file.path}: expected exactly one fetch(, found ${fetches}`);
+      out.push(...linesMatching(file, outside, /\bfetch\s*\(/).map((l) => `fetch outside bachsRequest(): ${l}`));
+      // Every call names its method as the literal "GET".
+      const calls = file.text
+        .split("\n")
+        .map((line, i) => ({ line, n: i + 1 }))
+        .filter(({ line }) => /\bbachsRequest\s*(?:<[^()]*>)?\s*\(/.test(line) && !/function\s+bachsRequest\b/.test(line));
+      for (const { line, n } of calls) {
+        const m = line.match(/\bbachsRequest\s*(?:<[^()]*>)?\s*\(\s*\w+\s*,\s*["'`]([A-Za-z]+)["'`]/);
+        if (!m) out.push(`${file.path}:${n}: bachsRequest() must be called with the method as a literal on the same line`);
+        else if (m[1] !== "GET") out.push(`${file.path}:${n}: non-GET Bachs call (${m[1]})`);
+      }
+    } else {
+      out.push(...linesMatching(file, file.text, /\bbachsRequest\b/).map((l) => `bachsRequest() used outside bachs.ts: ${l}`));
+      out.push(...linesMatching(file, file.text, BACHS_KEY_NAMES).map((l) => `Bachs key read outside bachs.ts: ${l}`));
+    }
+    out.push(...linesMatching(file, scanned, /api\.bachs\.io/).map((l) => `Bachs API host outside bachsRequest(): ${l}`));
+    out.push(
+      ...linesMatching(file, file.text, /from\s+["'`]bachs(?:\/[^"'`]*)?["'`]|require\(\s*["'`]bachs["'`]\s*\)|import\(\s*["'`]bachs["'`]\s*\)/).map(
+        (l) => `Bachs SDK imported (bypasses the allowlist): ${l}`,
+      ),
+    );
+  }
+  return out;
+}
+
+export const EXPECTED_BACHS_ALLOWLIST = [
+  "GET list payments",
+];
+
+// Which Bachs entrypoint each file is. Only these may call bachsKeyFor(),
+// each only with its own name, as a string literal.
+export const BACHS_ENTRYPOINT_FILES: Record<string, string> = {
+  [join("src", "app", "api", "cron", "poll-bachs", "route.ts")]: "bachs-poller",
+  [join("src", "app", "api", "cron", "act", "route.ts")]: "act",
+};
+
+export function bachsEntrypointViolations(files: SourceFile[]): string[] {
+  const out: string[] = [];
+  for (const file of files) {
+    const own = BACHS_ENTRYPOINT_FILES[file.path];
+    const calls = file.text
+      .split("\n")
+      .map((line, i) => ({ line, n: i + 1 }))
+      .filter(({ line }) => /\bbachsKeyFor\s*\(/.test(line) && !/function\s+bachsKeyFor\s*\(/.test(line));
+    for (const { line, n } of calls) {
+      const m = line.match(/\bbachsKeyFor\s*\(\s*["'`]([a-z-]+)["'`]\s*[,)]/);
+      if (!own) out.push(`${file.path}:${n}: bachsKeyFor() called outside a named Bachs entrypoint`);
+      else if (!m) out.push(`${file.path}:${n}: bachsKeyFor() must be called with a string literal`);
+      else if (m[1] !== own) out.push(`${file.path}:${n}: ${file.path} is "${own}" but asks for the Bachs key as "${m[1]}"`);
+    }
+    if (own && calls.length === 0) out.push(`${file.path}: entrypoint "${own}" never calls bachsKeyFor("${own}")`);
+  }
+  return out;
+}
+
 // --- Section availability: decided only in section() ---------------------------
 
 export const REDACT_FILE = join("src", "lib", "redact.ts");
@@ -312,12 +391,12 @@ export function merchantScopeViolations(files: SourceFile[]): string[] {
 // server_relayed, client or the provider-relayed checkout log; never
 // payment_started or checkout_started, which say nothing about why.
 
-const NEVER_FIRST_HAND = /relayed|client|checkout_log|paystack:log|stripe:log|server_observed:(payment_started|checkout_started)|browser/;
+const NEVER_FIRST_HAND = /relayed|client|checkout_log|paystack:log|stripe:log|bachs:log|server_observed:(payment_started|checkout_started)|browser/;
 
 export function firstHandTableViolations(types: readonly string[], table: Record<string, readonly string[]>): string[] {
   const out: string[] = [];
   for (const t of types) {
-    if (!/^(paystack|stripe|server_observed):[a-z_]+$/.test(t)) out.push(`first-hand type "${t}" is neither a provider field nor a server_observed event`);
+    if (!/^(paystack|stripe|bachs|server_observed):[a-z_]+$/.test(t)) out.push(`first-hand type "${t}" is neither a provider field nor a server_observed event`);
     if (NEVER_FIRST_HAND.test(t)) out.push(`"${t}" can never be first-hand evidence`);
   }
   for (const [reason, list] of Object.entries(table)) {
