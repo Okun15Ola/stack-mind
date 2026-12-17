@@ -7,6 +7,6 @@
 
 update public.merchant_profile
 set activation_url        = 'https://finalyear.ng/project/setup?utm_source=email&utm_medium=kemi&utm_campaign=activation',
-    activation_task       = 'set up your project: your topic, chapters and citation style, free',
+    activation_task       = 'setting up your project (your topic, chapters and citation style), which is free',
     activation_exam_label = null
 where merchant_id = 'finalyear';
