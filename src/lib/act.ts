@@ -8,6 +8,7 @@ import { reverifyStall, type ReverifyResult, type VerifiedStall } from "@/lib/re
 import { cloudApiSender, consentedWhatsApp, phoneHash, whatsAppEnabled, whatsAppRemedy, type WhatsAppSender } from "@/lib/whatsapp";
 import { recoveryAlert, shouldAlert, stallAlert, type AlertNote } from "@/lib/owner-alerts";
 import { digestDue, digestEmail, summarise, type DigestStall } from "@/lib/digest";
+import { detectIssues, type IssueFacts } from "@/lib/issues";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 
 // The act stage: diagnosed stall -> Mandate lookup -> one email, or nothing.
@@ -119,6 +120,10 @@ export interface ActStore {
   digestStalls?(merchantId: string, prefix: string, from: Date, to: Date): Promise<DigestStall[]>;
   claimDigest?(merchantId: string, weekStart: string): Promise<boolean>;
   releaseDigest?(merchantId: string, weekStart: string): Promise<void>;
+  // "Kemi chases you" (migration 0019). Optional so test fakes can omit them.
+  issueFacts?(merchantId: string, prefix: string, since: Date, failedSince: Date): Promise<IssueFacts>;
+  claimIssue?(merchantId: string, signal: string, day: string): Promise<boolean>;
+  releaseIssue?(merchantId: string, signal: string, day: string): Promise<void>;
 }
 
 export type FollowUpStall = {
@@ -218,6 +223,7 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
       continue;
     }
     merchants[profile.merchant_id] = "ran";
+    await alertIssues(profile);
     const rules = validRules(await store.loadRules(profile.merchant_id));
     const stalls = await store.candidateStalls(
       profile.merchant_id,
@@ -291,6 +297,31 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
       text: a.text,
       html: a.html,
     });
+  }
+
+  // Patterns across buyers that point at a problem on the owner's side.
+  // Sending hours only, at most once per product per signal per day.
+  async function alertIssues(profile: MerchantProfile): Promise<void> {
+    if (!profile.owner_alert_email || !store.issueFacts || !store.claimIssue) return;
+    try {
+      const facts = await store.issueFacts(
+        profile.merchant_id,
+        profile.reference_prefix,
+        new Date(start.getTime() - 15 * 86_400_000),
+        new Date(start.getTime() - 86_400_000),
+      );
+      const day = start.toISOString().slice(0, 10);
+      for (const issue of detectIssues(profile, facts, start)) {
+        if (!(await store.claimIssue(profile.merchant_id, issue.signal, day))) continue;
+        await sendAlert(profile, issue.email).catch(async (err) => {
+          await store.releaseIssue?.(profile.merchant_id, issue.signal, day);
+          throw err;
+        });
+        log(`[act] owner issue alert for ${profile.merchant_id}: ${issue.signal}`);
+      }
+    } catch (err) {
+      log(`[act] issue alerts for ${profile.merchant_id} not sent (${err instanceof Error ? err.message : "unknown error"})`);
+    }
   }
 
   // The weekly digest: Monday from 8am in the product's timezone, once per
@@ -604,6 +635,52 @@ export function supabaseActStore(): ActStore {
       const { data, error } = await db().from("actions").select("status").eq("id", id).single<{ status: string }>();
       if (error) throw new Error(`act action status: ${error.message}`);
       return data.status;
+    },
+    async issueFacts(merchantId, prefix, since, failedSince) {
+      const { data, error } = await db()
+        .from("stalls")
+        .select(
+          "stalled_at, amount, currency, gateway_response, error_code, bank:payload->authorization->>bank, channel:payload->>channel, method:payload->payment_method->>type, diagnoses(reason, created_at)",
+        )
+        .eq("merchant_id", merchantId)
+        .like("provider_reference", likePrefix(prefix))
+        .gte("stalled_at", since.toISOString())
+        .limit(5000);
+      if (error) throw new Error(`act issues: ${error.message}`);
+      const { count, error: e2 } = await db()
+        .from("actions")
+        .select("id", { count: "exact", head: true })
+        .eq("merchant_id", merchantId)
+        .eq("status", "failed")
+        .gte("executed_at", failedSince.toISOString());
+      if (e2) throw new Error(`act issues: ${e2.message}`);
+      type Row = {
+        stalled_at: string; amount: number | null; currency: string | null; gateway_response: string | null; error_code: string | null;
+        bank: string | null; channel: string | null; method: string | null; diagnoses: { reason: string; created_at: string }[] | null;
+      };
+      return {
+        failedSendsLastDay: count ?? 0,
+        stalls: ((data ?? []) as Row[]).map((r) => ({
+          stalled_at: r.stalled_at,
+          amount: r.amount,
+          currency: r.currency,
+          reason: [...(r.diagnoses ?? [])].sort((a, b) => a.created_at.localeCompare(b.created_at)).at(-1)?.reason ?? null,
+          failure: r.error_code ?? r.gateway_response,
+          method: r.method ?? r.channel,
+          bank: r.bank,
+        })),
+      };
+    },
+    async claimIssue(merchantId, signal, day) {
+      const { data, error } = await db()
+        .from("issue_alerts")
+        .upsert({ merchant_id: merchantId, signal, day }, { onConflict: "merchant_id,signal,day", ignoreDuplicates: true })
+        .select("merchant_id");
+      if (error) throw new Error(`act issue claim: ${error.message}`);
+      return (data ?? []).length > 0;
+    },
+    async releaseIssue(merchantId, signal, day) {
+      await db().from("issue_alerts").delete().eq("merchant_id", merchantId).eq("signal", signal).eq("day", day);
     },
     async digestStalls(merchantId, prefix, from, to) {
       const { data, error } = await db()
