@@ -740,4 +740,18 @@ describe("owner alerts", () => {
     assert.match(digests[0].text, /Unfinished payments: 1 \(₦7,000\)/);
     assert.ok(!digests[0].text.includes("buyer@example.com"));
   });
+
+  it("issue alerts go to the owner once a day, in sending hours only", async () => {
+    const f = fakes({ profile: OWNER, stalls: [] });
+    const claimed = new Set<string>();
+    const facts = { failedSendsLastDay: 3, stalls: [] };
+    const { deps } = withAlerts(f, ENV, {
+      issueFacts: async () => facts,
+      claimIssue: async (m: string, sig: string, d: string) => (claimed.has(`${m}:${sig}:${d}`) ? false : (claimed.add(`${m}:${sig}:${d}`), true)),
+    });
+    await runAct(NO_PROVIDERS, deps);
+    await runAct(NO_PROVIDERS, deps);
+    await runAct(NO_PROVIDERS, { ...deps, now: () => new Date("2026-12-11T23:30:00Z") });
+    assert.equal(toOwner(f).filter((e) => /emails are failing/.test(e.subject)).length, 1);
+  });
 });
