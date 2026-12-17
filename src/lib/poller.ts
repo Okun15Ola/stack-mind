@@ -35,11 +35,23 @@ function abandonAfterMs(): number {
 // The provider (built from a key the entrypoint obtained) and merchantId come
 // from the poller entrypoint, see paystackKeyFor in paystack.ts and
 // paystackMerchantId in merchant.ts. Each provider has its own cursor and lock.
-export async function pollStalls(provider: PaymentProvider, merchantId: string, now = new Date()): Promise<PollResult> {
-  const POLLER_ID = provider.pollerId;
+// The cursor and lease row for one merchant on one provider. The merchant an
+// env key belongs to keeps the provider's original row (its cursor carries
+// on); every other merchant gets its own, created on first poll.
+export function pollerIdFor(provider: Pick<PaymentProvider, "pollerId">, merchantId: string, envMerchant: string | null): string {
+  return merchantId === envMerchant ? provider.pollerId : `${provider.pollerId}:${merchantId}`;
+}
+
+export async function pollStalls(provider: PaymentProvider, merchantId: string, now = new Date(), pollerId = provider.pollerId): Promise<PollResult> {
+  const POLLER_ID = pollerId;
   const abandonAfter = abandonAfterMs();
   const db = supabaseAdmin();
   const runId = randomUUID();
+
+  if (POLLER_ID !== provider.pollerId) {
+    const { error: rowError } = await db.from("poller_state").upsert({ id: POLLER_ID }, { onConflict: "id", ignoreDuplicates: true });
+    if (rowError) throw new Error(`poller state row: ${rowError.message}`);
+  }
 
   // Lease lock: only one run at a time, and a crashed run frees it on expiry.
   const { data: lock, error: lockError } = await db

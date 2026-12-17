@@ -195,7 +195,7 @@ export type ActResult =
 
 export type ActDeps = {
   store?: ActStore;
-  reverify?: (stall: { id: string; provider: string }) => Promise<ReverifyResult>;
+  reverify?: (stall: { id: string; provider: string }, merchantId: string) => Promise<ReverifyResult>;
   diagnose?: (stall: VerifiedStall) => Promise<unknown>;
   mailer?: () => Mailer;
   whatsapp?: () => WhatsAppSender;
@@ -214,12 +214,20 @@ export function envAllowsLive(env: Record<string, string | undefined>): boolean 
 // providers: one per payment provider this run may re-verify against, built
 // by the entrypoint from keys it obtained itself. A stall whose provider is
 // missing is never acted on (verify_failed).
-export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promise<ActResult> {
+// Either one set for every merchant, or (the act route) a function giving each
+// merchant its own set, built from that merchant's own keys: a stall is then
+// re-verified only with its own merchant's key.
+export type ProvidersFor = (merchantId: string) => Promise<ProviderSet>;
+
+export async function runAct(providers: ProviderSet | ProvidersFor, deps: ActDeps = {}): Promise<ActResult> {
   const env = deps.env ?? process.env;
   const log = deps.log ?? ((line: string) => console.log(line));
   const now = deps.now ?? (() => new Date());
   const store = deps.store ?? supabaseActStore();
-  const reverify = deps.reverify ?? ((s: { id: string }) => reverifyStall(s.id, providers));
+  const reverify =
+    deps.reverify ??
+    (async (s: { id: string }, merchantId: string) =>
+      reverifyStall(s.id, typeof providers === "function" ? await providers(merchantId) : providers));
   const diagnose = deps.diagnose ?? ((s: VerifiedStall) => diagnoseStall(s));
   let mailer: Mailer | null = null;
   const getMailer = () => (mailer ??= (deps.mailer ?? (() => smtpMailer(env)))());
@@ -516,7 +524,7 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
     for (const stall of stalls) {
       if (stall.merchant_id !== profile.merchant_id || !stall.provider_reference.startsWith(profile.reference_prefix)) continue;
       try {
-        if ((await reverify(stall)).outcome === "resolved") continue;
+        if ((await reverify(stall, profile.merchant_id)).outcome === "resolved") continue;
       } catch {
         continue;
       }
@@ -545,7 +553,7 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
     for (const stall of due) {
       followUps.checked++;
       try {
-        if ((await reverify(stall)).outcome === "resolved") {
+        if ((await reverify(stall, profile.merchant_id)).outcome === "resolved") {
           followUps.paid++;
           await alertRecovery(profile, stall);
         }
@@ -577,7 +585,7 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
     // 1st re-verification: before diagnosing or deciding anything.
     let check: ReverifyResult;
     try {
-      check = await reverify(stall);
+      check = await reverify(stall, profile.merchant_id);
     } catch {
       return "verify_failed";
     }
@@ -632,7 +640,7 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
     // the stall resolves and the database cancels this action.
     let again: ReverifyResult;
     try {
-      again = await reverify(stall);
+      again = await reverify(stall, profile.merchant_id);
     } catch {
       return "verify_failed";
     }

@@ -10,8 +10,10 @@ import {
   masterKeyFrom,
   saveCredential,
   storedCredential,
+  connectedMerchants,
   type CredentialStore,
 } from "@/lib/credentials";
+import { pollerIdFor } from "@/lib/poller";
 import { bachsEnvFor, bachsKeyFor } from "@/lib/bachs";
 import { paystackEnvFor, paystackKeyFor } from "@/lib/paystack";
 import { stripeEnvFor, stripeKeyFor } from "@/lib/stripe";
@@ -81,9 +83,19 @@ describe("providers read a stored key through their own checks", () => {
     assert.equal(paystackKeyFor("act", ok, () => {}), "sk_live_stored");
   });
 
-  it("Paystack: nothing stored falls back to the env key", async () => {
-    const env = await paystackEnvFor("okunola", { PAYSTACK_SECRET_KEY: "sk_test_env" }, load(null));
-    assert.equal(paystackKeyFor("act", env, () => {}), "sk_test_env");
+  it("Paystack: nothing stored falls back to the env key, for the merchant it belongs to only", async () => {
+    const base = { PAYSTACK_SECRET_KEY: "sk_test_env", PAYSTACK_MERCHANT_ID: "okunola" };
+    const own = await paystackEnvFor("okunola", base, load(null));
+    assert.equal(paystackKeyFor("act", own, () => {}), "sk_test_env");
+    const other = await paystackEnvFor("shopx", base, load(null));
+    assert.throws(() => paystackKeyFor("act", other, () => {}), /not set/);
+  });
+
+  it("Stripe and Bachs: another merchant never borrows the env key", async () => {
+    const s = await stripeEnvFor("otherco", { STRIPE_RESTRICTED_KEY: "rk_test_env", STRIPE_MERCHANT_ID: "wingschess" }, load(null));
+    assert.throws(() => stripeKeyFor("act", s, () => {}), /not set/);
+    const b = await bachsEnvFor("otherco", { BACHS_FINALYEAR_SECRET_KEY: "sk_sandbox_env", BACHS_MERCHANT_ID: "finalyear" }, load(null));
+    assert.throws(() => bachsKeyFor("act", b, () => {}), /not set/);
   });
 
   it("Stripe: a stored standard secret key is refused like an env one", async () => {
@@ -107,5 +119,21 @@ describe("providers read a stored key through their own checks", () => {
 describe("credentials guard on the real tree", () => {
   it("only the provider files ask for a stored key; only credentials.ts decrypts", () => {
     assert.deepEqual(credentialViolations(readTree("src", "scripts")), []);
+  });
+});
+
+describe("connected merchants", () => {
+  it("the env merchant first, then each stored merchant once; none stored when storage is off", async () => {
+    const store: CredentialStore = { load: async () => null, save: async () => {}, merchants: async () => ["finalyear", "shopx"] };
+    assert.deepEqual(await connectedMerchants("bachs", "finalyear", { env: ENV, store }), ["finalyear", "shopx"]);
+    assert.deepEqual(await connectedMerchants("bachs", null, { env: ENV, store }), ["finalyear", "shopx"]);
+    assert.deepEqual(await connectedMerchants("bachs", "finalyear", { env: {}, store }), ["finalyear"]);
+  });
+
+  it("each merchant has its own cursor; the env merchant keeps the original one", () => {
+    const p = { pollerId: "bachs_payments" };
+    assert.equal(pollerIdFor(p, "finalyear", "finalyear"), "bachs_payments");
+    assert.equal(pollerIdFor(p, "shopx", "finalyear"), "bachs_payments:shopx");
+    assert.equal(pollerIdFor(p, "shopx", null), "bachs_payments:shopx");
   });
 });

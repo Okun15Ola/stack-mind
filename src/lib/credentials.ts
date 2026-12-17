@@ -81,6 +81,7 @@ export function decryptCredential(blob: string, merchantId: string, provider: Cr
 
 export interface CredentialStore {
   load(merchantId: string, provider: CredentialProvider): Promise<string | null>;
+  merchants?(provider: CredentialProvider): Promise<string[]>;
   save(row: { merchant_id: string; provider: CredentialProvider; ciphertext: string; key_hint: string }): Promise<void>;
 }
 
@@ -95,6 +96,15 @@ export function supabaseCredentialStore(): CredentialStore {
         .maybeSingle();
       if (error) throw new CredentialError(`stored key lookup failed (${error.code ?? "db error"})`);
       return (data as { ciphertext: string } | null)?.ciphertext ?? null;
+    },
+    async merchants(provider) {
+      const { data, error } = await supabaseAdmin()
+        .from("merchant_credentials")
+        .select("merchant_id")
+        .eq("provider", provider)
+        .order("merchant_id");
+      if (error) throw new CredentialError(`stored key list failed (${error.code ?? "db error"})`);
+      return ((data ?? []) as { merchant_id: string }[]).map((r) => r.merchant_id);
     },
     async save(row) {
       const { error } = await supabaseAdmin()
@@ -136,4 +146,27 @@ export async function saveCredential(
     key_hint: hint,
   });
   return { hint };
+}
+
+// Which merchants have a key stored for this provider (no key is decrypted).
+// Empty when storage is off. The schedulers poll each of these as well as the
+// merchant named by the provider's env flag.
+export async function storedMerchants(
+  provider: CredentialProvider,
+  deps: { env?: Record<string, string | undefined>; store?: CredentialStore } = {},
+): Promise<string[]> {
+  if (!masterKeyFrom(deps.env ?? process.env)) return [];
+  const store = deps.store ?? supabaseCredentialStore();
+  return (await store.merchants?.(provider)) ?? [];
+}
+
+// The env-named merchant (if any) plus every merchant with a stored key, once each.
+export async function connectedMerchants(
+  provider: CredentialProvider,
+  envMerchant: string | null,
+  deps: { env?: Record<string, string | undefined>; store?: CredentialStore } = {},
+): Promise<string[]> {
+  const out = envMerchant ? [envMerchant] : [];
+  for (const m of await storedMerchants(provider, deps)) if (!out.includes(m)) out.push(m);
+  return out;
 }

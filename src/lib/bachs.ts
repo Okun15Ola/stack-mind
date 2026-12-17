@@ -1,5 +1,6 @@
 import type { PaymentProvider, ProviderVerification, StallForCheck, StallRow } from "@/lib/payment-provider";
 import { storedCredential } from "@/lib/credentials";
+import { BACHS_MERCHANT_FLAG } from "@/lib/merchant";
 
 // --- Which key, for which entrypoint -----------------------------------------
 //
@@ -416,7 +417,8 @@ export function bachsProvider(auth: BachsKey, log: (line: string) => void = (l) 
 // The env bachsKeyFor reads, with this merchant's stored key (the encrypted key table,
 // src/lib/credentials.ts) in place of the env var when one is stored. Every
 // check in bachsKeyFor applies to it exactly as to an env key. Nothing stored, or
-// storage off (no master key set): the env as it is. A stored key that
+// storage off (no master key set): the env key, but only for the merchant
+// its merchant-id flag names. A stored key that
 // fails to decrypt throws, so the entrypoint refuses to start.
 export async function bachsEnvFor(
   merchantId: string,
@@ -424,5 +426,9 @@ export async function bachsEnvFor(
   load: typeof storedCredential = storedCredential,
 ): Promise<Record<string, string | undefined>> {
   const stored = await load("bachs", merchantId, { env });
-  return stored ? { ...env, [BACHS_KEY_VAR]: stored } : env;
+  if (stored) return { ...env, [BACHS_KEY_VAR]: stored };
+  // The env key belongs only to the merchant its flag names. Any other
+  // merchant with nothing stored has no key: never borrow another's.
+  if (env[BACHS_MERCHANT_FLAG]?.trim() === merchantId) return env;
+  return { ...env, [BACHS_KEY_VAR]: undefined };
 }

@@ -78,7 +78,7 @@ describe("act crash email", () => {
 
   it("the act route answers at once and runs the stage after the response", () => {
     const src = readFileSync("src/app/api/cron/act/route.ts", "utf8");
-    assert.match(src, /after\(async \(\) => \{[\s\S]*await runAct\(providers\)[\s\S]*reportActFailure\(err\)/);
+    assert.match(src, /after\(async \(\) => \{[\s\S]*await runAct\(providersFor\)[\s\S]*reportActFailure\(err\)/);
     assert.match(src, /status: 202/);
   });
 });
