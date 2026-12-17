@@ -9,6 +9,7 @@ import { cloudApiSender, consentedWhatsApp, phoneHash, whatsAppEnabled, whatsApp
 import { recoveryAlert, shouldAlert, stallAlert, type AlertNote } from "@/lib/owner-alerts";
 import { digestDue, digestEmail, summarise, type DigestStall } from "@/lib/digest";
 import { detectIssues, type IssueFacts } from "@/lib/issues";
+import { runFailureEmail, scrubError, type RunJob } from "@/lib/run-failure";
 import {
   CREDITS_MAX_AGE_MS,
   CREDITS_NUDGE_AFTER_MS,
@@ -146,6 +147,9 @@ export interface ActStore {
   creditsCandidates?(merchantId: string, freshSince: Date, occurredFrom: Date, occurredTo: Date, limit: number): Promise<JourneyCandidate[]>;
   claimJourneySend?(row: { candidate_id: string; merchant_id: string; step: 1 | 2; mode: "dry_run" | "live"; customer_hash: string }): Promise<string | null>;
   markJourneySend?(id: string, status: "sent" | "skipped" | "failed"): Promise<void>;
+  // Operator crash email (migration 0023): one per job per day.
+  claimRunFailure?(job: RunJob, day: string): Promise<boolean>;
+  releaseRunFailure?(job: RunJob, day: string): Promise<void>;
 }
 
 export type FollowUpStall = {
@@ -674,6 +678,40 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
 }
 
 // LIKE treats _ and % as wildcards; PassMate's prefix is "pm_".
+// A crashed act run, reported to the operator (OPADA_OPERATOR_EMAIL), at most
+// once a day. The entrypoint runs act after answering its cron caller, so the
+// caller never sees the crash; this email is how it gets noticed. Never throws:
+// a failure to report is logged and dropped. Carries no buyer data.
+export type FailureReport = "sent" | "no_operator_email" | "already_sent_today" | "not_sent";
+
+export async function reportActFailure(
+  err: unknown,
+  deps: { store?: Pick<ActStore, "claimRunFailure" | "releaseRunFailure">; mailer?: () => Mailer; now?: () => Date; log?: (line: string) => void; env?: Record<string, string | undefined> } = {},
+): Promise<FailureReport> {
+  const env = deps.env ?? process.env;
+  const log = deps.log ?? ((line: string) => console.error(line));
+  const at = (deps.now ?? (() => new Date()))();
+  log(`[act] run failed: ${scrubError(err)}`);
+  const to = env.OPADA_OPERATOR_EMAIL;
+  if (!to) return "no_operator_email";
+  const store = deps.store ?? supabaseActStore();
+  const day = at.toISOString().slice(0, 10);
+  try {
+    if (!store.claimRunFailure || !(await store.claimRunFailure("act", day))) return "already_sent_today";
+    const email = runFailureEmail("act", err, at);
+    try {
+      await (deps.mailer ?? (() => smtpMailer(env)))().send({ to, fromName: "Kemi (Opada)", replyTo: to, ...email });
+    } catch (sendErr) {
+      await store.releaseRunFailure?.("act", day);
+      throw sendErr;
+    }
+    return "sent";
+  } catch (e) {
+    log(`[act] crash email not sent (${e instanceof Error ? e.message : "unknown error"})`);
+    return "not_sent";
+  }
+}
+
 export function likePrefix(prefix: string): string {
   return `${prefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 }
@@ -880,6 +918,17 @@ export function supabaseActStore(): ActStore {
     },
     async releaseIssue(merchantId, signal, day) {
       await db().from("issue_alerts").delete().eq("merchant_id", merchantId).eq("signal", signal).eq("day", day);
+    },
+    async claimRunFailure(job, day) {
+      const { data, error } = await db()
+        .from("run_failures")
+        .upsert({ job, day }, { onConflict: "job,day", ignoreDuplicates: true })
+        .select("job");
+      if (error) throw new Error(`run failure claim: ${error.message}`);
+      return (data ?? []).length > 0;
+    },
+    async releaseRunFailure(job, day) {
+      await db().from("run_failures").delete().eq("job", job).eq("day", day);
     },
     async digestStalls(merchantId, prefix, from, to) {
       const { data, error } = await db()
