@@ -9,7 +9,20 @@ import { cloudApiSender, consentedWhatsApp, phoneHash, whatsAppEnabled, whatsApp
 import { recoveryAlert, shouldAlert, stallAlert, type AlertNote } from "@/lib/owner-alerts";
 import { digestDue, digestEmail, summarise, type DigestStall } from "@/lib/digest";
 import { detectIssues, type IssueFacts } from "@/lib/issues";
-import { FIRST_NUDGE_AFTER_MS, FRESH_MS, MAX_SIGNUP_AGE_MS, activationEmail, nextStep, type JourneyCandidate } from "@/lib/journey";
+import {
+  CREDITS_MAX_AGE_MS,
+  CREDITS_NUDGE_AFTER_MS,
+  FIRST_NUDGE_AFTER_MS,
+  FRESH_MS,
+  MAX_SIGNUP_AGE_MS,
+  activationEmail,
+  creditsEmail,
+  creditsStep,
+  nextStep,
+  type JourneyCandidate,
+  type JourneyKind,
+  type StepDecision,
+} from "@/lib/journey";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 
 // The act stage: diagnosed stall -> Mandate lookup -> one email, or nothing.
@@ -129,6 +142,8 @@ export interface ActStore {
   releaseIssue?(merchantId: string, signal: string, day: string): Promise<void>;
   // Sign-up nudge (migration 0021). Optional so test fakes can omit them.
   activationCandidates?(merchantId: string, freshSince: Date, signedUpFrom: Date, signedUpTo: Date, limit: number): Promise<JourneyCandidate[]>;
+  // "Out of credits" (migration 0022): people who hit the word wall in [from, to].
+  creditsCandidates?(merchantId: string, freshSince: Date, occurredFrom: Date, occurredTo: Date, limit: number): Promise<JourneyCandidate[]>;
   claimJourneySend?(row: { candidate_id: string; merchant_id: string; step: 1 | 2; mode: "dry_run" | "live"; customer_hash: string }): Promise<string | null>;
   markJourneySend?(id: string, status: "sent" | "skipped" | "failed"): Promise<void>;
 }
@@ -232,6 +247,7 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
     merchants[profile.merchant_id] = "ran";
     await alertIssues(profile);
     await runActivation(profile);
+    await runCreditsRanOut(profile);
     const rules = validRules(await store.loadRules(profile.merchant_id));
     const stalls = await store.candidateStalls(
       profile.merchant_id,
@@ -307,31 +323,35 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
     });
   }
 
-  // Sign-up nudges (src/lib/journey.ts): sending hours only, same opt-outs and
-  // contact cap as payment recovery, dry-run unless the owner signed it off
-  // AND OPADA_ACT_LIVE. Never stops the run; never logs an address.
-  async function runActivation(profile: MerchantProfile): Promise<void> {
-    const url = profile.activation_url;
-    if (!url || !store.activationCandidates || !store.claimJourneySend || !store.markJourneySend) return;
+  // Journey nudges (src/lib/journey.ts): the sign-up nudge and "out of
+  // credits". Sending hours only, the same opt-outs and contact cap as payment
+  // recovery (one cap per buyer per merchant across every message), dry-run
+  // unless the owner signed that kind off AND OPADA_ACT_LIVE. Never stops the
+  // run; never logs an address.
+  type JourneyRun = {
+    kind: JourneyKind;
+    label: string;
+    liveApprovedAt: string | null | undefined;
+    load: () => Promise<JourneyCandidate[]>;
+    decide: (c: JourneyCandidate) => StepDecision;
+    render: (c: JourneyCandidate, step: 1 | 2, unsub: string) => { subject: string; text: string; html: string };
+  };
+
+  async function runJourney(profile: MerchantProfile, j: JourneyRun): Promise<void> {
+    if (!store.claimJourneySend || !store.markJourneySend) return;
     const tally = { sent: 0, dry_run: 0, skipped: 0, failed: 0 };
     let candidates: JourneyCandidate[];
     try {
-      candidates = await store.activationCandidates(
-        profile.merchant_id,
-        new Date(start.getTime() - FRESH_MS),
-        new Date(start.getTime() - MAX_SIGNUP_AGE_MS),
-        new Date(start.getTime() - FIRST_NUDGE_AFTER_MS),
-        MAX_ACTIVATIONS_PER_RUN,
-      );
+      candidates = await j.load();
     } catch (err) {
-      log(`[act] sign-up nudges for ${profile.merchant_id} not loaded (${err instanceof Error ? err.message : "unknown error"})`);
+      log(`[act] ${j.label} for ${profile.merchant_id} not loaded (${err instanceof Error ? err.message : "unknown error"})`);
       return;
     }
-    const mode: "dry_run" | "live" = envLive && profile.activation_live_approved_at ? "live" : "dry_run";
+    const mode: "dry_run" | "live" = envLive && j.liveApprovedAt ? "live" : "dry_run";
     for (const c of candidates) {
       try {
         if (c.merchant_id !== profile.merchant_id) continue;
-        const decision = nextStep(c, start);
+        const decision = j.decide(c);
         if (decision.step === null) continue;
         const email = emailOrNull(c.email);
         if (!email) { tally.skipped++; continue; }
@@ -347,7 +367,7 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
           continue;
         }
         const unsub = unsubscribeUrl(hash, env, profile.unsubscribe_base_url ?? null);
-        const e = activationEmail({ ...profile, activation_url: url, activation_task: profile.activation_task ?? null, activation_exam_label: profile.activation_exam_label ?? null }, decision.step, c.exam_date, start, unsub);
+        const e = j.render(c, decision.step, unsub);
         try {
           await getMailer().send({
             to: email,
@@ -368,10 +388,60 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
         }
       } catch (err) {
         tally.failed++;
-        log(`[act] sign-up nudge for ${c.subject_ref} stopped (${err instanceof Error ? err.message : "unknown error"})`);
+        log(`[act] ${j.label} for ${c.subject_ref} stopped (${err instanceof Error ? err.message : "unknown error"})`);
       }
     }
-    if (tally.sent + tally.dry_run + tally.failed > 0) log(`[act] sign-up nudges ${profile.merchant_id} ${JSON.stringify(tally)}`);
+    if (tally.sent + tally.dry_run + tally.failed > 0) log(`[act] ${j.label} ${profile.merchant_id} ${JSON.stringify(tally)}`);
+  }
+
+  async function runActivation(profile: MerchantProfile): Promise<void> {
+    const url = profile.activation_url;
+    const load = store.activationCandidates;
+    if (!url || !load) return;
+    await runJourney(profile, {
+      kind: "activation",
+      label: "sign-up nudges",
+      liveApprovedAt: profile.activation_live_approved_at,
+      load: () =>
+        load(
+          profile.merchant_id,
+          new Date(start.getTime() - FRESH_MS),
+          new Date(start.getTime() - MAX_SIGNUP_AGE_MS),
+          new Date(start.getTime() - FIRST_NUDGE_AFTER_MS),
+          MAX_ACTIVATIONS_PER_RUN,
+        ),
+      decide: (c) => nextStep(c, start),
+      render: (c, step, unsub) =>
+        activationEmail(
+          { ...profile, activation_url: url, activation_task: profile.activation_task ?? null, activation_exam_label: profile.activation_exam_label ?? null },
+          step,
+          c.exam_date,
+          start,
+          unsub,
+        ),
+    });
+  }
+
+  async function runCreditsRanOut(profile: MerchantProfile): Promise<void> {
+    const url = profile.credits_url;
+    const load = store.creditsCandidates;
+    if (!url || !load) return;
+    await runJourney(profile, {
+      kind: "credits_ran_out",
+      label: "out-of-credits nudges",
+      liveApprovedAt: profile.credits_live_approved_at,
+      load: () =>
+        load(
+          profile.merchant_id,
+          new Date(start.getTime() - FRESH_MS),
+          new Date(start.getTime() - CREDITS_MAX_AGE_MS),
+          new Date(start.getTime() - CREDITS_NUDGE_AFTER_MS),
+          MAX_ACTIVATIONS_PER_RUN,
+        ),
+      decide: (c) => creditsStep(c, start),
+      render: (_c, _step, unsub) =>
+        creditsEmail({ display_name: profile.display_name, sender_name: profile.sender_name, credits_url: url, credits_offer: profile.credits_offer ?? null }, unsub),
+    });
   }
 
   // Patterns across buyers that point at a problem on the owner's side.
@@ -615,7 +685,7 @@ export function supabaseActStore(): ActStore {
       const { data, error } = await db()
         .from("merchant_profile")
         .select(
-          "merchant_id, display_name, sender_name, reply_to, reference_prefix, retry_url, quiet_end_hour, quiet_start_hour, timezone, mail_from, unsubscribe_base_url, retry_note, whatsapp_template_retry_link, whatsapp_template_transfer_option, whatsapp_language, fallback_remedy, fallback_live_approved_at, owner_alert_email, activation_url, activation_task, activation_exam_label, activation_live_approved_at",
+          "merchant_id, display_name, sender_name, reply_to, reference_prefix, retry_url, quiet_end_hour, quiet_start_hour, timezone, mail_from, unsubscribe_base_url, retry_note, whatsapp_template_retry_link, whatsapp_template_transfer_option, whatsapp_language, fallback_remedy, fallback_live_approved_at, owner_alert_email, activation_url, activation_task, activation_exam_label, activation_live_approved_at, credits_url, credits_offer, credits_live_approved_at",
         )
         .order("merchant_id", { ascending: true });
       if (error) throw new Error(`act profiles: ${error.message}`);
@@ -736,6 +806,20 @@ export function supabaseActStore(): ActStore {
         .order("signed_up_at", { ascending: true })
         .limit(limit);
       if (error) throw new Error(`act sign-up nudges: ${error.message}`);
+      return (data ?? []) as JourneyCandidate[];
+    },
+    async creditsCandidates(merchantId, freshSince, occurredFrom, occurredTo, limit) {
+      const { data, error } = await db()
+        .from("journey_candidates")
+        .select("id, merchant_id, subject_ref, email, signed_up_at, occurred_at, exam_date, last_reported_at, sends:journey_sends(step, status, created_at)")
+        .eq("merchant_id", merchantId)
+        .eq("kind", "credits_ran_out")
+        .gte("last_reported_at", freshSince.toISOString())
+        .gte("occurred_at", occurredFrom.toISOString())
+        .lte("occurred_at", occurredTo.toISOString())
+        .order("occurred_at", { ascending: true })
+        .limit(limit);
+      if (error) throw new Error(`act out-of-credits nudges: ${error.message}`);
       return (data ?? []) as JourneyCandidate[];
     },
     async claimJourneySend(row) {

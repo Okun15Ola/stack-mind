@@ -22,16 +22,20 @@
 import { verifyEmitterRequest, type EmitterKeyStore } from "@/lib/behaviour/auth";
 import { CONTACT_CAP } from "@/lib/contact";
 
-export const JOURNEY_KINDS = ["activation"] as const;
+export const JOURNEY_KINDS = ["activation", "credits_ran_out"] as const;
 export type JourneyKind = (typeof JOURNEY_KINDS)[number];
 
 export const MAX_CANDIDATES = 500;
 export const MAX_JOURNEY_BODY_BYTES = 256 * 1024;
 
+// activation: signed_up_at is required. credits_ran_out: occurred_at (when
+// they hit the wall) is required, and subject_ref names the episode (e.g. the
+// merchant's failed run id), so a later episode is a new candidate.
 export type ReportedCandidate = {
   subject_ref: string;
   email: string;
-  signed_up_at: string;
+  signed_up_at: string | null;
+  occurred_at: string | null;
   exam_date: string | null;
 };
 
@@ -64,19 +68,28 @@ export function parseJourneyReport(raw: string): { ok: true; report: JourneyRepo
   if (!(JOURNEY_KINDS as readonly unknown[]).includes(b.kind)) return { ok: false, error: "bad_kind" };
   if (!Array.isArray(b.candidates)) return { ok: false, error: "candidates_not_array" };
   if (b.candidates.length > MAX_CANDIDATES) return { ok: false, error: "too_many_candidates" };
+  const kind = b.kind as JourneyKind;
   const out: ReportedCandidate[] = [];
+  const time = (v: unknown): string | null | undefined => {
+    if (v === undefined || v === null) return null;
+    const t = typeof v === "string" ? Date.parse(v) : NaN;
+    return Number.isFinite(t) ? new Date(t).toISOString() : undefined;
+  };
   for (const c of b.candidates) {
     if (!c || typeof c !== "object" || Array.isArray(c)) return { ok: false, error: "bad_candidate" };
     const r = c as Record<string, unknown>;
-    if (Object.keys(r).some((k) => !["subject_ref", "email", "signed_up_at", "exam_date"].includes(k))) return { ok: false, error: "unknown_field" };
+    if (Object.keys(r).some((k) => !["subject_ref", "email", "signed_up_at", "occurred_at", "exam_date"].includes(k))) return { ok: false, error: "unknown_field" };
     const email = typeof r.email === "string" ? r.email.trim().toLowerCase() : "";
-    const signed = typeof r.signed_up_at === "string" ? Date.parse(r.signed_up_at) : NaN;
+    const signed = time(r.signed_up_at);
+    const occurred = time(r.occurred_at);
     const exam = r.exam_date === undefined || r.exam_date === null ? null : r.exam_date;
     if (typeof r.subject_ref !== "string" || !REF.test(r.subject_ref)) return { ok: false, error: "bad_candidate" };
     if (!EMAIL.test(email) || email.length > 254) return { ok: false, error: "bad_candidate" };
-    if (!Number.isFinite(signed)) return { ok: false, error: "bad_candidate" };
+    if (signed === undefined || occurred === undefined) return { ok: false, error: "bad_candidate" };
+    if (kind === "activation" && !signed) return { ok: false, error: "bad_candidate" };
+    if (kind === "credits_ran_out" && !occurred) return { ok: false, error: "bad_candidate" };
     if (exam !== null && (typeof exam !== "string" || !DATE.test(exam) || !Number.isFinite(Date.parse(exam)))) return { ok: false, error: "bad_candidate" };
-    out.push({ subject_ref: r.subject_ref, email, signed_up_at: new Date(signed).toISOString(), exam_date: exam as string | null });
+    out.push({ subject_ref: r.subject_ref, email, signed_up_at: signed, occurred_at: occurred, exam_date: exam as string | null });
   }
   return { ok: true, report: { kind: b.kind as JourneyKind, candidates: out } };
 }
@@ -97,7 +110,8 @@ export type JourneyCandidate = {
   merchant_id: string;
   subject_ref: string;
   email: string;
-  signed_up_at: string;
+  signed_up_at: string | null;
+  occurred_at?: string | null;
   exam_date: string | null;
   last_reported_at: string;
   sends: { step: number; status: string; created_at: string }[];
@@ -108,6 +122,7 @@ export type StepDecision = { step: 1 | 2 } | { step: null; why: "stale" | "too_s
 export function nextStep(c: JourneyCandidate, now: Date): StepDecision {
   const t = now.getTime();
   if (t - Date.parse(c.last_reported_at) > FRESH_MS) return { step: null, why: "stale" };
+  if (!c.signed_up_at) return { step: null, why: "too_old" };
   const age = t - Date.parse(c.signed_up_at);
   if (age < FIRST_NUDGE_AFTER_MS) return { step: null, why: "too_soon" };
   if (age > MAX_SIGNUP_AGE_MS) return { step: null, why: "too_old" };
@@ -117,6 +132,51 @@ export function nextStep(c: JourneyCandidate, now: Date): StepDecision {
   if (c.sends.some((s) => s.step === 2)) return { step: null, why: "done" };
   if (!first) return { step: null, why: "done" }; // step 1 failed: never retried as step 2
   return t - Date.parse(first.created_at) >= SECOND_NUDGE_GAP_MS ? { step: 2 } : { step: null, why: "waiting" };
+}
+
+// --- Out of credits ------------------------------------------------------------
+//
+// One email per episode: the person asked for something that needed credits
+// (finalyear.ng: a chapter) and had too few. An hour's grace first, so someone
+// already topping up isn't emailed; never more than 3 days after. Someone who
+// tops up drops off the merchant's report and Kemi stops (FRESH_MS).
+
+export const CREDITS_NUDGE_AFTER_MS = 60 * 60_000;
+export const CREDITS_MAX_AGE_MS = 3 * 24 * 60 * 60_000;
+
+export function creditsStep(c: JourneyCandidate, now: Date): StepDecision {
+  const t = now.getTime();
+  if (t - Date.parse(c.last_reported_at) > FRESH_MS) return { step: null, why: "stale" };
+  if (!c.occurred_at) return { step: null, why: "too_old" };
+  const age = t - Date.parse(c.occurred_at);
+  if (age < CREDITS_NUDGE_AFTER_MS) return { step: null, why: "too_soon" };
+  if (age > CREDITS_MAX_AGE_MS) return { step: null, why: "too_old" };
+  return c.sends.length > 0 ? { step: null, why: "done" } : { step: 1 };
+}
+
+export function creditsEmail(
+  p: { display_name: string; sender_name: string; credits_url: string; credits_offer: string | null },
+  unsubscribeUrl: string,
+): { subject: string; text: string; html: string } {
+  const subject = "Your next chapter is waiting";
+  const lines = [
+    `You asked ${p.display_name} to write your next chapter, but there weren't enough words left in your balance, so it didn't start.`,
+    p.credits_offer ? `Top up (${p.credits_offer}) and pick up exactly where you left off. Nothing in your project is lost.` : "Top up and pick up exactly where you left off. Nothing in your project is lost.",
+  ];
+  const button = "Top up and continue";
+  const stop = "Don't want these emails? Unsubscribe";
+  const text = ["Hi,", "", ...lines.flatMap((l) => [l, ""]), `${button}: ${p.credits_url}`, "", p.sender_name, "", `${stop}: ${unsubscribeUrl}`].join("\n");
+  const para = (s: string) => `<p style="margin:0 0 14px;font:15px/1.55 Arial,sans-serif;color:#0F2A28">${esc(s)}</p>`;
+  const html = [
+    `<div style="max-width:520px;margin:0 auto;padding:24px">`,
+    para("Hi,"),
+    ...lines.map(para),
+    `<p style="margin:22px 0"><a href="${esc(p.credits_url)}" style="background:#0F766E;color:#fff;text-decoration:none;padding:12px 20px;border-radius:8px;font:600 15px Arial,sans-serif;display:inline-block">${esc(button)}</a></p>`,
+    para(p.sender_name),
+    `<p style="margin:28px 0 0;font:12px Arial,sans-serif;color:#6b7c7a"><a href="${esc(unsubscribeUrl)}" style="color:#6b7c7a">${esc(stop)}</a></p>`,
+    `</div>`,
+  ].join("");
+  return { subject, text, html };
 }
 
 // --- The email ----------------------------------------------------------------

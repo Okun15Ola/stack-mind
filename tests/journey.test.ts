@@ -10,6 +10,8 @@ import {
   FRESH_MS,
   SECOND_NUDGE_GAP_MS,
   activationEmail,
+  creditsEmail,
+  creditsStep,
   handleJourneyReport,
   nextStep,
   parseJourneyReport,
@@ -24,7 +26,7 @@ const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3_600_000).toISOStr
 
 const cand = (over: Partial<JourneyCandidate> = {}): JourneyCandidate => ({
   id: "c1", merchant_id: "okunola", subject_ref: "stu_abcdefgh", email: "student@example.com",
-  signed_up_at: hoursAgo(5), exam_date: null, last_reported_at: hoursAgo(0.5), sends: [], ...over,
+  signed_up_at: hoursAgo(5), occurred_at: null, exam_date: null, last_reported_at: hoursAgo(0.5), sends: [], ...over,
 });
 
 describe("journey report: strict contract", () => {
@@ -175,5 +177,67 @@ describe("runAct: sign-up nudges", () => {
     const t = setup({});
     await runAct({}, { ...t.deps(), now: () => new Date("2026-12-17T21:30:00Z") });
     assert.equal(t.claims.length, 0);
+  });
+});
+
+describe("out of credits", () => {
+  const wall = (over: Partial<JourneyCandidate> = {}) => cand({ signed_up_at: null, occurred_at: hoursAgo(2), ...over });
+  it("the report: occurred_at required for this kind, signed_up_at for sign-ups", () => {
+    const ok = { subject_ref: "run_abcdefgh", email: "s@example.com", occurred_at: "2026-12-17T08:00:00Z" };
+    assert.ok(parseJourneyReport(JSON.stringify({ kind: "credits_ran_out", candidates: [ok] })).ok);
+    assert.equal(parseJourneyReport(JSON.stringify({ kind: "credits_ran_out", candidates: [{ ...ok, occurred_at: undefined }] })).ok, false);
+    assert.equal(parseJourneyReport(JSON.stringify({ kind: "activation", candidates: [ok] })).ok, false);
+    assert.equal(parseJourneyReport(JSON.stringify({ kind: "credits_ran_out", candidates: [{ ...ok, occurred_at: "yesterday" }] })).ok, false);
+  });
+  it("one email, an hour after hitting the wall, within 3 days, while still reported", () => {
+    assert.deepEqual(creditsStep(wall(), NOW), { step: 1 });
+    assert.deepEqual(creditsStep(wall({ occurred_at: hoursAgo(0.5) }), NOW), { step: null, why: "too_soon" });
+    assert.deepEqual(creditsStep(wall({ occurred_at: hoursAgo(80) }), NOW), { step: null, why: "too_old" });
+    assert.deepEqual(creditsStep(wall({ last_reported_at: hoursAgo(5) }), NOW), { step: null, why: "stale" });
+    assert.deepEqual(creditsStep(wall({ sends: [{ step: 1, status: "sent", created_at: hoursAgo(1) }] }), NOW), { step: null, why: "done" });
+  });
+  it("the email names the offer and says nothing is lost", () => {
+    const e = creditsEmail({ display_name: "finalyear.ng", sender_name: "finalyear.ng", credits_url: "https://finalyear.ng/billing", credits_offer: "10,000 words for ₦3,999" }, "https://finalyear.ng/u");
+    assert.equal(e.subject, "Your next chapter is waiting");
+    assert.match(e.text, /Top up \(10,000 words for ₦3,999\) and pick up exactly where you left off\. Nothing in your project is lost\./);
+    assert.match(e.text, /Top up and continue: https:\/\/finalyear\.ng\/billing/);
+  });
+});
+
+describe("runAct: out-of-credits nudges", () => {
+  const ENV = { OPADA_ACT_ENABLED: "true", OPADA_ACT_LIVE: "true", OPADA_UNSUBSCRIBE_SECRET: "s".repeat(40), OPADA_PUBLIC_URL: "https://opada.example" };
+  const PROFILE: MerchantProfile = {
+    merchant_id: "finalyear", display_name: "finalyear.ng", sender_name: "finalyear.ng", reply_to: "admin@finalyear.ng", reference_prefix: "words_",
+    retry_url: "https://finalyear.ng/billing", quiet_end_hour: 8, quiet_start_hour: 20, timezone: "Africa/Lagos",
+    credits_url: "https://finalyear.ng/billing", credits_offer: "10,000 words for ₦3,999",
+  };
+  function run(profile: MerchantProfile, recent = 0) {
+    const sent: OutgoingEmail[] = [];
+    const claims: { mode: string }[] = [];
+    const store: ActStore = {
+      loadProfiles: async () => [profile], loadRules: async () => [], candidateStalls: async () => [], loadDiagnosis: async () => null,
+      isSuppressed: async () => false, recentContacts: async () => recent, hasAction: async () => false, insertAction: async () => "a",
+      actionStatus: async () => "pending", markAction: async () => {},
+      creditsCandidates: async () => [cand({ merchant_id: "finalyear", signed_up_at: null, occurred_at: hoursAgo(2) })],
+      claimJourneySend: async (row) => (claims.push({ mode: row.mode }), "s1"),
+      markJourneySend: async () => {},
+    };
+    const mailer: Mailer = { send: async (e) => (sent.push(e), { messageId: "m" }) };
+    return { sent, claims, go: () => runAct({}, { store, env: ENV, now: () => NOW, log: () => {}, mailer: () => mailer, reverify: async () => { throw new Error("x"); } }) };
+  }
+  it("dry-run until signed off, then live through the merchant's login", async () => {
+    const dry = run(PROFILE);
+    await dry.go();
+    assert.deepEqual(dry.claims, [{ mode: "dry_run" }]);
+    assert.equal(dry.sent.length, 0);
+    const live = run({ ...PROFILE, credits_live_approved_at: "2026-12-17T09:00:00Z" });
+    await live.go();
+    assert.equal(live.sent[0].subject, "Your next chapter is waiting");
+    assert.equal(live.sent[0].merchantId, "finalyear");
+  });
+  it("the shared contact cap applies", async () => {
+    const capped = run({ ...PROFILE, credits_live_approved_at: "2026-12-17T09:00:00Z" }, 1);
+    await capped.go();
+    assert.equal(capped.claims.length, 0);
   });
 });

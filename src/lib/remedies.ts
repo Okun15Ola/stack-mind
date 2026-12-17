@@ -44,6 +44,10 @@ export type MerchantProfile = {
   activation_task?: string | null;
   activation_exam_label?: string | null;
   activation_live_approved_at?: string | null;
+  // Migration 0022: "out of credits". Null credits_url: none for this merchant.
+  credits_url?: string | null;
+  credits_offer?: string | null;
+  credits_live_approved_at?: string | null;
 };
 
 export type RemedyEmail = {
