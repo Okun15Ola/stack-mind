@@ -454,6 +454,7 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
         text: email_!.text,
         html: email_!.html,
         unsubscribeUrl: unsub!,
+        merchantId: profile.merchant_id,
       });
       await store.markAction(actionId, { status: "succeeded", executed_at: now().toISOString(), result: { message_id: sent.messageId } });
       return "sent";
