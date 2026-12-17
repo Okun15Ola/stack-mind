@@ -13,6 +13,8 @@
     "diagnose": "node --env-file=.env.local --import tsx scripts/diagnose-stall.ts",
     "compare-models": "node --env-file=.env.local --import tsx scripts/compare-models.ts",
     "emitter-key": "node --import tsx scripts/generate-emitter-key.ts",
+    "store-key": "node --env-file=.env.local --import tsx scripts/store-key.ts",
+    "credentials-key": "node --import tsx scripts/credentials-key.ts",
     "poll": "node --env-file=.env.local --import tsx scripts/poll.ts"
   },
   "dependencies": {

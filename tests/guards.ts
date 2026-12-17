@@ -471,3 +471,34 @@ export function whatsAppGraphViolations(files: SourceFile[]): string[] {
     .filter((f) => f.path !== WHATSAPP_FILE)
     .flatMap((f) => linesMatching(f, f.text, /graph\s*\.\s*facebook\s*\.\s*com|["'`]graph["'`]\s*\+\s*["'`]\.facebook/i));
 }
+
+// --- Stored merchant keys (src/lib/credentials.ts, migration 0024) ---------------
+
+export const CREDENTIALS_FILE = join("src", "lib", "credentials.ts");
+export const STORE_KEY_SCRIPT = join("scripts", "store-key.ts");
+const PROVIDER_FILES = [PAYSTACK_FILE, STRIPE_FILE, BACHS_FILE];
+
+// Only the provider files may ask for a decrypted key, and they pass it
+// straight into their own key checks. Only credentials.ts decrypts, names the
+// table or the master-key variable. Only the operator's store-key script saves.
+export function credentialViolations(files: SourceFile[]): string[] {
+  const rules: { re: RegExp; allowed: string[]; what: string }[] = [
+    { re: /\bstoredCredential\s*\(/, allowed: [CREDENTIALS_FILE, ...PROVIDER_FILES], what: "storedCredential() outside the provider files" },
+    { re: /\bdecryptCredential\s*\(/, allowed: [CREDENTIALS_FILE], what: "decryptCredential() outside credentials.ts" },
+    { re: /\bsaveCredential\s*\(/, allowed: [CREDENTIALS_FILE, STORE_KEY_SCRIPT], what: "saveCredential() outside the store-key script" },
+    { re: /merchant_credentials/, allowed: [CREDENTIALS_FILE], what: "merchant_credentials named outside credentials.ts" },
+    { re: /OPADA_CREDENTIALS_KEY/, allowed: [CREDENTIALS_FILE], what: "OPADA_CREDENTIALS_KEY named outside credentials.ts" },
+  ];
+  const out: string[] = [];
+  for (const file of files) {
+    file.text.split("\n").forEach((line, i) => {
+      for (const r of rules) {
+        if (r.allowed.includes(file.path)) continue;
+        if (r.re.test(line) && !/\bfunction\s+(storedCredential|decryptCredential|saveCredential)\s*\(/.test(line)) {
+          out.push(`${file.path}:${i + 1}: ${r.what}`);
+        }
+      }
+    });
+  }
+  return out;
+}

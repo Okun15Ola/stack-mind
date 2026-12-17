@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { isAuthorizedCron } from "@/lib/cron-auth";
 import { stripeMerchantId } from "@/lib/merchant";
 import { pollStalls } from "@/lib/poller";
-import { stripeKeyFor, stripeProvider } from "@/lib/stripe";
+import { stripeEnvFor, stripeKeyFor, stripeProvider } from "@/lib/stripe";
 
 export const maxDuration = 60;
 
@@ -18,8 +18,8 @@ export async function GET(req: Request) {
   let key: string;
   let merchantId: string;
   try {
-    key = stripeKeyFor("stripe-poller");
     merchantId = stripeMerchantId();
+    key = stripeKeyFor("stripe-poller", await stripeEnvFor(merchantId));
   } catch (err) {
     console.error("[poll-stripe] refused to start:", err instanceof Error ? err.message : err);
     return new NextResponse(null, { status: 500 });

@@ -35,6 +35,9 @@ import {
   EXPECTED_BACHS_ALLOWLIST,
   bachsGuardViolations,
   bachsEntrypointViolations,
+  credentialViolations,
+  CREDENTIALS_FILE,
+  STORE_KEY_SCRIPT,
   type SourceFile,
 } from "./guards";
 
@@ -416,5 +419,24 @@ describe("whatsapp graph guard: negative fixtures", () => {
     ["upper case", `const H = "GRAPH.FACEBOOK.COM";`],
   ] as const) {
     it(label, () => bites(whatsAppGraphViolations([lib(text)]), label));
+  }
+});
+
+describe("credentials guard: negative fixtures", () => {
+  it("the allowed places pass", () => {
+    assert.deepEqual(credentialViolations([
+      { path: CREDENTIALS_FILE, text: `const k = env.OPADA_CREDENTIALS_KEY; db.from("merchant_credentials"); decryptCredential(b, m, p, k);` },
+      { path: PAYSTACK_FILE, text: `const stored = await storedCredential("paystack", merchantId, { env });` },
+      { path: STORE_KEY_SCRIPT, text: `await saveCredential(provider, merchant, secret);` },
+    ]), []);
+  });
+  for (const [label, text] of [
+    ["a route asking for a stored key", `const k = await storedCredential("paystack", "okunola");`],
+    ["decrypting outside credentials.ts", `const k = decryptCredential(row.ciphertext, m, "bachs", master);`],
+    ["app code saving a key", `await saveCredential("bachs", "finalyear", body.key);`],
+    ["reading the table directly", `await db.from("merchant_credentials").select("ciphertext");`],
+    ["reading the master key directly", `const master = process.env.OPADA_CREDENTIALS_KEY;`],
+  ] as const) {
+    it(label, () => bites(credentialViolations([lib(text)]), label));
   }
 });

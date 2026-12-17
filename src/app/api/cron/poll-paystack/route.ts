@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { isAuthorizedCron } from "@/lib/cron-auth";
 import { paystackMerchantId } from "@/lib/merchant";
-import { paystackKeyFor, paystackProvider } from "@/lib/paystack";
+import { paystackEnvFor, paystackKeyFor, paystackProvider } from "@/lib/paystack";
 import { pollStalls } from "@/lib/poller";
 import { retentionStatus, supabaseRetentionCheck } from "@/lib/behaviour/retention";
 
@@ -15,8 +15,8 @@ export async function GET(req: Request) {
   let secretKey: string;
   let merchantId: string;
   try {
-    secretKey = paystackKeyFor("poller");
     merchantId = paystackMerchantId();
+    secretKey = paystackKeyFor("poller", await paystackEnvFor(merchantId));
   } catch (err) {
     console.error("[poll-paystack] refused to start:", err instanceof Error ? err.message : err);
     return new NextResponse(null, { status: 500 });
