@@ -260,11 +260,32 @@ export function bachsState(p: BachsPayment): BachsState {
   return "unknown";
 }
 
-// Bachs's reason for the failure, verbatim: the substatus when there is one
-// (declined, insufficient_funds, timed_out, abandoned, expired ...).
+// Bachs's reason for the failure. The payments list leaves `substatus` empty
+// and puts the reason in `failure_message`, a fixed sentence per reason
+// (seen live 17 Dec 2026: "The payment was declined. Try again or use another
+// payment method."). Known sentences become codes, matched on their opening
+// words; an unknown one is kept verbatim (trimmed), never guessed at.
+const FAILURE_MESSAGES: readonly [RegExp, string][] = [
+  [/^the payment was declined\b/i, "declined"],
+  [/^insufficient funds\b|\binsufficient funds\b/i, "insufficient_funds"],
+];
+
 export function bachsFailureCode(p: BachsPayment): string | null {
   for (const v of [p.substatus, p.failure_reason, p.status_reason, p.decline_reason]) {
     if (typeof v === "string" && v.trim()) return v.trim().toLowerCase();
+  }
+  const msg = typeof p.failure_message === "string" ? p.failure_message.trim() : "";
+  if (!msg) return null;
+  for (const [re, code] of FAILURE_MESSAGES) if (re.test(msg)) return code;
+  return msg.slice(0, 200);
+}
+
+// How the buyer tried to pay: ngn_card, ngn_bank_transfer, usd_card.
+export function bachsPaymentMethod(p: BachsPayment): string | null {
+  const pm = p.payment_method;
+  if (typeof pm === "string") return pm.trim().toLowerCase() || null;
+  if (pm && typeof pm === "object" && typeof (pm as Record<string, unknown>).type === "string") {
+    return ((pm as Record<string, unknown>).type as string).trim().toLowerCase() || null;
   }
   return null;
 }
