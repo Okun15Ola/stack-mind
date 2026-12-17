@@ -9,6 +9,7 @@ import { cloudApiSender, consentedWhatsApp, phoneHash, whatsAppEnabled, whatsApp
 import { recoveryAlert, shouldAlert, stallAlert, type AlertNote } from "@/lib/owner-alerts";
 import { digestDue, digestEmail, summarise, type DigestStall } from "@/lib/digest";
 import { detectIssues, type IssueFacts } from "@/lib/issues";
+import { FIRST_NUDGE_AFTER_MS, FRESH_MS, MAX_SIGNUP_AGE_MS, activationEmail, nextStep, type JourneyCandidate } from "@/lib/journey";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 
 // The act stage: diagnosed stall -> Mandate lookup -> one email, or nothing.
@@ -55,6 +56,8 @@ export const MAX_FOLLOW_UPS_PER_RUN = 15;
 // stalled. Reads and alerts only: never contacts the buyer.
 export const AGED_OUT_ALERT_WINDOW_MS = 24 * 60 * 60_000;
 export const MAX_AGED_OUT_ALERTS_PER_RUN = 10;
+// Sign-up nudges looked at per merchant per run (src/lib/journey.ts).
+export const MAX_ACTIVATIONS_PER_RUN = 25;
 
 export type ActStall = {
   id: string;
@@ -124,6 +127,10 @@ export interface ActStore {
   issueFacts?(merchantId: string, prefix: string, since: Date, failedSince: Date): Promise<IssueFacts>;
   claimIssue?(merchantId: string, signal: string, day: string): Promise<boolean>;
   releaseIssue?(merchantId: string, signal: string, day: string): Promise<void>;
+  // Sign-up nudge (migration 0021). Optional so test fakes can omit them.
+  activationCandidates?(merchantId: string, freshSince: Date, signedUpFrom: Date, signedUpTo: Date, limit: number): Promise<JourneyCandidate[]>;
+  claimJourneySend?(row: { candidate_id: string; merchant_id: string; step: 1 | 2; mode: "dry_run" | "live"; customer_hash: string }): Promise<string | null>;
+  markJourneySend?(id: string, status: "sent" | "skipped" | "failed"): Promise<void>;
 }
 
 export type FollowUpStall = {
@@ -224,6 +231,7 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
     }
     merchants[profile.merchant_id] = "ran";
     await alertIssues(profile);
+    await runActivation(profile);
     const rules = validRules(await store.loadRules(profile.merchant_id));
     const stalls = await store.candidateStalls(
       profile.merchant_id,
@@ -297,6 +305,73 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
       text: a.text,
       html: a.html,
     });
+  }
+
+  // Sign-up nudges (src/lib/journey.ts): sending hours only, same opt-outs and
+  // contact cap as payment recovery, dry-run unless the owner signed it off
+  // AND OPADA_ACT_LIVE. Never stops the run; never logs an address.
+  async function runActivation(profile: MerchantProfile): Promise<void> {
+    const url = profile.activation_url;
+    if (!url || !store.activationCandidates || !store.claimJourneySend || !store.markJourneySend) return;
+    const tally = { sent: 0, dry_run: 0, skipped: 0, failed: 0 };
+    let candidates: JourneyCandidate[];
+    try {
+      candidates = await store.activationCandidates(
+        profile.merchant_id,
+        new Date(start.getTime() - FRESH_MS),
+        new Date(start.getTime() - MAX_SIGNUP_AGE_MS),
+        new Date(start.getTime() - FIRST_NUDGE_AFTER_MS),
+        MAX_ACTIVATIONS_PER_RUN,
+      );
+    } catch (err) {
+      log(`[act] sign-up nudges for ${profile.merchant_id} not loaded (${err instanceof Error ? err.message : "unknown error"})`);
+      return;
+    }
+    const mode: "dry_run" | "live" = envLive && profile.activation_live_approved_at ? "live" : "dry_run";
+    for (const c of candidates) {
+      try {
+        if (c.merchant_id !== profile.merchant_id) continue;
+        const decision = nextStep(c, start);
+        if (decision.step === null) continue;
+        const email = emailOrNull(c.email);
+        if (!email) { tally.skipped++; continue; }
+        const hash = emailHash(email);
+        if (await store.isSuppressed(hash)) { tally.skipped++; continue; }
+        const since = new Date(start.getTime() - CONTACT_CAP.windowDays * 86_400_000);
+        if ((await store.recentContacts(profile.merchant_id, hash, since, mode)) >= CONTACT_CAP.messages) { tally.skipped++; continue; }
+        const id = await store.claimJourneySend({ candidate_id: c.id, merchant_id: profile.merchant_id, step: decision.step, mode, customer_hash: hash });
+        if (!id) continue;
+        if (mode === "dry_run") {
+          await store.markJourneySend(id, "skipped");
+          tally.dry_run++;
+          continue;
+        }
+        const unsub = unsubscribeUrl(hash, env, profile.unsubscribe_base_url ?? null);
+        const e = activationEmail({ ...profile, activation_url: url, activation_task: profile.activation_task ?? null, activation_exam_label: profile.activation_exam_label ?? null }, decision.step, c.exam_date, start, unsub);
+        try {
+          await getMailer().send({
+            to: email,
+            fromName: profile.sender_name,
+            fromAddress: profile.mail_from ?? null,
+            replyTo: profile.reply_to,
+            subject: e.subject,
+            text: e.text,
+            html: e.html,
+            unsubscribeUrl: unsub,
+            merchantId: profile.merchant_id,
+          });
+          await store.markJourneySend(id, "sent");
+          tally.sent++;
+        } catch {
+          await store.markJourneySend(id, "failed");
+          tally.failed++;
+        }
+      } catch (err) {
+        tally.failed++;
+        log(`[act] sign-up nudge for ${c.subject_ref} stopped (${err instanceof Error ? err.message : "unknown error"})`);
+      }
+    }
+    if (tally.sent + tally.dry_run + tally.failed > 0) log(`[act] sign-up nudges ${profile.merchant_id} ${JSON.stringify(tally)}`);
   }
 
   // Patterns across buyers that point at a problem on the owner's side.
@@ -540,7 +615,7 @@ export function supabaseActStore(): ActStore {
       const { data, error } = await db()
         .from("merchant_profile")
         .select(
-          "merchant_id, display_name, sender_name, reply_to, reference_prefix, retry_url, quiet_end_hour, quiet_start_hour, timezone, mail_from, unsubscribe_base_url, retry_note, whatsapp_template_retry_link, whatsapp_template_transfer_option, whatsapp_language, fallback_remedy, fallback_live_approved_at, owner_alert_email",
+          "merchant_id, display_name, sender_name, reply_to, reference_prefix, retry_url, quiet_end_hour, quiet_start_hour, timezone, mail_from, unsubscribe_base_url, retry_note, whatsapp_template_retry_link, whatsapp_template_transfer_option, whatsapp_language, fallback_remedy, fallback_live_approved_at, owner_alert_email, activation_url, activation_task, activation_exam_label, activation_live_approved_at",
         )
         .order("merchant_id", { ascending: true });
       if (error) throw new Error(`act profiles: ${error.message}`);
@@ -616,7 +691,19 @@ export function supabaseActStore(): ActStore {
         .gte("created_at", since.toISOString())
         .not("status", "in", "(cancelled,failed)");
       if (error) throw new Error(`act contact cap: ${error.message}`);
-      return count ?? 0;
+      // Sign-up nudges count too: one cap per buyer per merchant, whatever the message.
+      const { count: nudges, error: e2 } = await db()
+        .from("journey_sends")
+        .select("id", { count: "exact", head: true })
+        .eq("merchant_id", merchantId)
+        .eq("customer_hash", hash)
+        .eq("mode", mode)
+        .gte("created_at", since.toISOString())
+        .neq("status", "failed");
+      // Before migration 0021 runs there are no nudges to count, and payment
+      // recovery must not stop over it: only a missing table is tolerated.
+      if (e2 && e2.code !== "42P01" && e2.code !== "PGRST205") throw new Error(`act contact cap: ${e2.message}`);
+      return (count ?? 0) + (nudges ?? 0);
     },
     async hasAction(stallId, remedy) {
       const { count, error } = await db()
@@ -636,6 +723,33 @@ export function supabaseActStore(): ActStore {
       const { data, error } = await db().from("actions").select("status").eq("id", id).single<{ status: string }>();
       if (error) throw new Error(`act action status: ${error.message}`);
       return data.status;
+    },
+    async activationCandidates(merchantId, freshSince, signedUpFrom, signedUpTo, limit) {
+      const { data, error } = await db()
+        .from("journey_candidates")
+        .select("id, merchant_id, subject_ref, email, signed_up_at, exam_date, last_reported_at, sends:journey_sends(step, status, created_at)")
+        .eq("merchant_id", merchantId)
+        .eq("kind", "activation")
+        .gte("last_reported_at", freshSince.toISOString())
+        .gte("signed_up_at", signedUpFrom.toISOString())
+        .lte("signed_up_at", signedUpTo.toISOString())
+        .order("signed_up_at", { ascending: true })
+        .limit(limit);
+      if (error) throw new Error(`act sign-up nudges: ${error.message}`);
+      return (data ?? []) as JourneyCandidate[];
+    },
+    async claimJourneySend(row) {
+      const { data, error } = await db()
+        .from("journey_sends")
+        .upsert(row, { onConflict: "candidate_id,step", ignoreDuplicates: true })
+        .select("id");
+      if (error) throw new Error(`act sign-up nudge claim: ${error.message}`);
+      return (data?.[0] as { id: string } | undefined)?.id ?? null;
+    },
+    async markJourneySend(id, status) {
+      const patch = status === "sent" ? { status, sent_at: new Date().toISOString() } : { status };
+      const { error } = await db().from("journey_sends").update(patch).eq("id", id);
+      if (error) throw new Error(`act sign-up nudge update: ${error.message}`);
     },
     async issueFacts(merchantId, prefix, since, failedSince) {
       const { data, error } = await db()
