@@ -39,6 +39,11 @@ export type MerchantProfile = {
   fallback_live_approved_at?: string | null;
   // Migration 0016: where Kemi tells the owner about this product's stalls.
   owner_alert_email?: string | null;
+  // Migration 0021: the sign-up nudge. Null activation_url: none for this merchant.
+  activation_url?: string | null;
+  activation_task?: string | null;
+  activation_exam_label?: string | null;
+  activation_live_approved_at?: string | null;
 };
 
 export type RemedyEmail = {
