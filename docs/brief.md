@@ -134,6 +134,7 @@ Earlier versions of this brief called this path "anyone, in sixty seconds." It's
 
 - **The webhook route is closed.** Paystack allows one webhook URL per account, and most merchants already use theirs for fulfilment.
 - **The polling route needs the merchant's secret key**, and a Paystack secret key isn't read-only: it can issue refunds and initiate transfers. Opada's endpoint allowlist means we only ever read, but the merchant can't verify that. Handing it over means trusting a startup they've never heard of with their money.
+- **Where a merchant does hand over a key, Opada stores it encrypted, per merchant** (from 17 December 2026): AES-256-GCM under a master key held only in Opada's hosting, bound to that merchant and provider, decrypted only by the provider code at startup and run through the same read-only checks as before. The database on its own reveals no key. It reduces the risk of holding keys; it doesn't remove the trust the merchant is asked for.
 - **What Opada gets back is the money trail only.** There's no behaviour trail, so behavioural reasons mostly come out as `INSUFFICIENT_EVIDENCE`.
 
 Whether Paystack offers a scoped, read-only route is an open question, tracked in issue #22. If the answer is no, the fallback is **webhook forwarding**: the merchant keeps their webhook URL and adds a few lines to their handler that re-send each verified event to Opada. That hands over no credentials, but it needs a developer. So it breaks the ten-minute promise for exactly the merchants least able to meet it.

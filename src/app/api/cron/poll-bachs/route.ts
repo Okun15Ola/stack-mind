@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { isAuthorizedCron } from "@/lib/cron-auth";
 import { bachsMerchantId } from "@/lib/merchant";
 import { pollStalls } from "@/lib/poller";
-import { bachsKeyFor, bachsProvider, type BachsKey } from "@/lib/bachs";
+import { bachsEnvFor, bachsKeyFor, bachsProvider, type BachsKey } from "@/lib/bachs";
 
 export const maxDuration = 60;
 
@@ -18,8 +18,8 @@ export async function GET(req: Request) {
   let key: BachsKey;
   let merchantId: string;
   try {
-    key = bachsKeyFor("bachs-poller");
     merchantId = bachsMerchantId();
+    key = bachsKeyFor("bachs-poller", await bachsEnvFor(merchantId));
   } catch (err) {
     console.error("[poll-bachs] refused to start:", err instanceof Error ? err.message : err);
     return new NextResponse(null, { status: 500 });

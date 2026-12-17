@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { AbandonedBy, PaymentProvider, ProviderVerification, StallForCheck, StallRow } from "@/lib/payment-provider";
+import { storedCredential } from "@/lib/credentials";
 
 // --- Which key, for which entrypoint -----------------------------------------
 //
@@ -367,4 +368,18 @@ export function paystackProvider(secretKey: string): PaymentProvider {
       return row.gateway_response;
     },
   };
+}
+
+// The env paystackKeyFor reads, with this merchant's stored key (the encrypted key table,
+// src/lib/credentials.ts) in place of the env var when one is stored. Every
+// check in paystackKeyFor applies to it exactly as to an env key. Nothing stored, or
+// storage off (no master key set): the env as it is. A stored key that
+// fails to decrypt throws, so the entrypoint refuses to start.
+export async function paystackEnvFor(
+  merchantId: string,
+  env: Record<string, string | undefined> = process.env,
+  load: typeof storedCredential = storedCredential,
+): Promise<Record<string, string | undefined>> {
+  const stored = await load("paystack", merchantId, { env });
+  return stored ? { ...env, ["PAYSTACK_SECRET_KEY"]: stored } : env;
 }

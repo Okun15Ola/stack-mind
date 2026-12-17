@@ -1,4 +1,5 @@
 import type { PaymentProvider, ProviderVerification, StallForCheck, StallRow } from "@/lib/payment-provider";
+import { storedCredential } from "@/lib/credentials";
 
 // --- Which key, for which entrypoint -----------------------------------------
 //
@@ -410,4 +411,18 @@ export function bachsProvider(auth: BachsKey, log: (line: string) => void = (l) 
       return row.error_code;
     },
   };
+}
+
+// The env bachsKeyFor reads, with this merchant's stored key (the encrypted key table,
+// src/lib/credentials.ts) in place of the env var when one is stored. Every
+// check in bachsKeyFor applies to it exactly as to an env key. Nothing stored, or
+// storage off (no master key set): the env as it is. A stored key that
+// fails to decrypt throws, so the entrypoint refuses to start.
+export async function bachsEnvFor(
+  merchantId: string,
+  env: Record<string, string | undefined> = process.env,
+  load: typeof storedCredential = storedCredential,
+): Promise<Record<string, string | undefined>> {
+  const stored = await load("bachs", merchantId, { env });
+  return stored ? { ...env, [BACHS_KEY_VAR]: stored } : env;
 }

@@ -105,6 +105,15 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 - **The act route answers its cron caller at once (202) and runs the stage in `after()`**, up to `maxDuration` (60 s), because cron-job.org gives up after 30 seconds. A bad provider key still fails fast with 500. A crash inside the run is logged and emailed to `OPADA_OPERATOR_EMAIL` by `reportActFailure()` in `act.ts`, at most once a day (claimed in `run_failures`, migration 0023, released if the send fails). The email masks addresses and long numbers in the error text. cron-job.org's failure emails no longer mean anything for act; this email does.
 - **Buyer addresses are never logged or stored in action payloads.** Actions carry the email hash for the cap; the address is read from the stall at send time.
 
+## Stored merchant keys (`src/lib/credentials.ts`, migration 0024)
+
+- **A merchant's provider key can live in `merchant_credentials`, encrypted**, instead of a Vercel env var: AES-256-GCM under `OPADA_CREDENTIALS_KEY` (Vercel and the operator's `.env.local` only), with the merchant id and provider bound in as associated data, so a row moved to another merchant or provider fails to decrypt.
+- **The provider's own key checks still decide.** `paystackEnvFor`, `stripeEnvFor` and `bachsEnvFor` put the stored key into the env that `paystackKeyFor`, `stripeKeyFor` and `bachsKeyFor` read, so live flags, restricted-key rules and entrypoint names apply exactly as to an env key. Nothing stored, or no master key: the env key, as before. A stored key that fails to decrypt throws: the entrypoint refuses to start, never falls back to another key.
+- **Wired into the act route and the three cron pollers.** The local scripts and the Paystack webhook still read env keys only.
+- **Who may touch what** (`credentialViolations` in `tests/guards.ts`, with fixtures): only the three provider files call `storedCredential`; only `credentials.ts` decrypts, names the table or the master-key variable; only `scripts/store-key.ts` saves. A key never reaches a log or an error; only its last 4 characters are kept in the clear (`key_hint`).
+- **Keys go in by `npm run store-key`** on the operator's machine, at a hidden prompt, never as an argument and never through a chat. The merchant console's Connect screen will replace it.
+- **Changing the master key** makes every stored key unreadable (runs refuse to start) until each is stored again.
+
 ## Paystack safety
 
 - **Never point the LIVE Paystack webhook URL at this app.** The live account's webhook serves ShopCart's production orders; repointing it would redirect them here. Webhook and poller work uses the test account only.
