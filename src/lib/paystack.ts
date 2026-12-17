@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { AbandonedBy, PaymentProvider, ProviderVerification, StallForCheck, StallRow } from "@/lib/payment-provider";
 import { storedCredential } from "@/lib/credentials";
+import { PAYSTACK_MERCHANT_FLAG } from "@/lib/merchant";
 
 // --- Which key, for which entrypoint -----------------------------------------
 //
@@ -373,13 +374,22 @@ export function paystackProvider(secretKey: string): PaymentProvider {
 // The env paystackKeyFor reads, with this merchant's stored key (the encrypted key table,
 // src/lib/credentials.ts) in place of the env var when one is stored. Every
 // check in paystackKeyFor applies to it exactly as to an env key. Nothing stored, or
-// storage off (no master key set): the env as it is. A stored key that
+// storage off (no master key set): the env key, but only for the merchant
+// its merchant-id flag names. A stored key that
 // fails to decrypt throws, so the entrypoint refuses to start.
+export function paystackConfigured(env: Record<string, string | undefined> = process.env): boolean {
+  return Boolean(env["PAYSTACK_SECRET_KEY"]?.trim());
+}
+
 export async function paystackEnvFor(
   merchantId: string,
   env: Record<string, string | undefined> = process.env,
   load: typeof storedCredential = storedCredential,
 ): Promise<Record<string, string | undefined>> {
   const stored = await load("paystack", merchantId, { env });
-  return stored ? { ...env, ["PAYSTACK_SECRET_KEY"]: stored } : env;
+  if (stored) return { ...env, ["PAYSTACK_SECRET_KEY"]: stored };
+  // The env key belongs only to the merchant its flag names. Any other
+  // merchant with nothing stored has no key: never borrow another's.
+  if (env[PAYSTACK_MERCHANT_FLAG]?.trim() === merchantId) return env;
+  return { ...env, ["PAYSTACK_SECRET_KEY"]: undefined };
 }

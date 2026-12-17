@@ -45,3 +45,11 @@ export const BACHS_MERCHANT_FLAG = "BACHS_MERCHANT_ID";
 export function bachsMerchantId(env: Record<string, string | undefined> = process.env): string {
   return merchantIdFrom(BACHS_MERCHANT_FLAG, env);
 }
+
+// The merchant an env key belongs to, or null when that flag is unset. Invalid
+// is an error. Used where a merchant without an env key is normal (it may have
+// a stored key instead, src/lib/credentials.ts).
+export function envMerchantId(flag: string, env: Record<string, string | undefined> = process.env): string | null {
+  if (!env[flag]?.trim()) return null;
+  return merchantIdFrom(flag, env);
+}

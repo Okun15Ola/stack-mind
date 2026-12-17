@@ -2,8 +2,8 @@ import { after, NextResponse } from "next/server";
 import { reportActFailure, runAct } from "@/lib/act";
 import { isAuthorizedCron } from "@/lib/cron-auth";
 import type { ProviderSet } from "@/lib/payment-provider";
-import { paystackEnvFor, paystackKeyFor, paystackProvider } from "@/lib/paystack";
-import { bachsMerchantId, paystackMerchantId, stripeMerchantId } from "@/lib/merchant";
+import { paystackConfigured, paystackEnvFor, paystackKeyFor, paystackProvider } from "@/lib/paystack";
+import { envMerchantId, PAYSTACK_MERCHANT_FLAG } from "@/lib/merchant";
 import { stripeConfigured, stripeEnvFor, stripeKeyFor, stripeProvider } from "@/lib/stripe";
 import { bachsConfigured, bachsEnvFor, bachsKeyFor, bachsProvider } from "@/lib/bachs";
 
@@ -22,48 +22,64 @@ export async function GET(req: Request) {
     return new NextResponse(null, { status: 401 });
   }
 
-  let providers: ProviderSet;
+  // Each merchant gets its own provider set, from its own keys: a stored key
+  // (src/lib/credentials.ts) or the env key of the merchant its flag names.
+  // Built once per merchant per run. A key problem leaves that provider out
+  // for that merchant only (its stalls come back verify_failed, never acted
+  // on) and never stops another merchant's run.
+  const cache = new Map<string, Promise<ProviderSet>>();
+  const providersFor = (merchantId: string): Promise<ProviderSet> => {
+    let set = cache.get(merchantId);
+    if (!set) {
+      set = buildProviders(merchantId);
+      cache.set(merchantId, set);
+    }
+    return set;
+  };
+
+  // The env Paystack merchant (PassMate) must start: a bad key there still
+  // fails fast with 500, as before stored keys.
   try {
-    // Reads only. Whether anything is sent is the Mandate's call (see
-    // paystackKeyFor in paystack.ts).
-    // Each merchant's stored key when there is one (src/lib/credentials.ts),
-    // else the env key; the same checks either way.
-    providers = { paystack: paystackProvider(paystackKeyFor("act", await paystackEnvFor(paystackMerchantId()))) };
+    const envPaystack = envMerchantId(PAYSTACK_MERCHANT_FLAG);
+    if (envPaystack && !(await providersFor(envPaystack)).paystack) throw new Error("Paystack key refused (see the log line above)");
   } catch (err) {
     console.error("[act] refused to start:", err instanceof Error ? err.message : err);
     return new NextResponse(null, { status: 500 });
   }
-  // Stripe joins the run only when its merchant is named and a key is
-  // configured (stored or env) and accepted. A Stripe key problem leaves
-  // Stripe out of this run (its stalls come back verify_failed, never acted
-  // on) and never stops the Paystack merchant's.
-  if (process.env.STRIPE_MERCHANT_ID?.trim()) {
-    try {
-      const env = await stripeEnvFor(stripeMerchantId());
-      if (stripeConfigured(env)) providers.stripe = stripeProvider(stripeKeyFor("act", env));
-    } catch (err) {
-      console.error("[act] Stripe left out of this run:", err instanceof Error ? err.message : err);
-    }
-  }
-  // Bachs (finalyear.ng) likewise: only when its merchant is named and its key
-  // is configured and accepted, and a Bachs key problem never stops another
-  // merchant's run.
-  if (process.env.BACHS_MERCHANT_ID?.trim()) {
-    try {
-      const env = await bachsEnvFor(bachsMerchantId());
-      if (bachsConfigured(env)) providers.bachs = bachsProvider(bachsKeyFor("act", env));
-    } catch (err) {
-      console.error("[act] Bachs left out of this run:", err instanceof Error ? err.message : err);
-    }
-  }
 
   after(async () => {
     try {
-      const result = await runAct(providers);
+      const result = await runAct(providersFor);
       console.log("[act]", JSON.stringify(result));
     } catch (err) {
       await reportActFailure(err);
     }
   });
   return NextResponse.json({ accepted: true }, { status: 202 });
+}
+
+// Reads only. Whether anything is sent is the Mandate's call (see
+// paystackKeyFor in paystack.ts).
+async function buildProviders(merchantId: string): Promise<ProviderSet> {
+  const set: ProviderSet = {};
+  const add = async (name: string, fn: () => Promise<void>) => {
+    try {
+      await fn();
+    } catch (err) {
+      console.error(`[act] ${name} left out for ${merchantId}:`, err instanceof Error ? err.message : err);
+    }
+  };
+  await add("Paystack", async () => {
+    const env = await paystackEnvFor(merchantId);
+    if (paystackConfigured(env)) set.paystack = paystackProvider(paystackKeyFor("act", env));
+  });
+  await add("Stripe", async () => {
+    const env = await stripeEnvFor(merchantId);
+    if (stripeConfigured(env)) set.stripe = stripeProvider(stripeKeyFor("act", env));
+  });
+  await add("Bachs", async () => {
+    const env = await bachsEnvFor(merchantId);
+    if (bachsConfigured(env)) set.bachs = bachsProvider(bachsKeyFor("act", env));
+  });
+  return set;
 }
