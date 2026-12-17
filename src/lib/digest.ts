@@ -1,5 +1,6 @@
 import { REASON, html, type AlertEmail } from "@/lib/owner-alerts";
 import { formatAmount } from "@/lib/remedies";
+import { WHY_LABELS, type WhyAnswer } from "@/lib/contact";
 
 // The weekly digest (migration 0018): one email per product to its owner,
 // Monday from 8am in the product's timezone, about the unfinished payments
@@ -18,6 +19,8 @@ export type DigestStall = {
   reason: string | null;
   // The first action Kemi took, if any.
   action: { mode: "dry_run" | "live"; status: string; executed_at: string | null } | null;
+  // The buyer's one-tap answer, if they gave one (migration 0020).
+  answer?: string | null;
 };
 
 export type DigestFacts = {
@@ -33,6 +36,7 @@ export type DigestFacts = {
   stillOpen: number;
   stillOpenAmount: number;
   reasons: [string, number][];
+  answers: [string, number][];
   currency: string | null;
 };
 
@@ -42,15 +46,17 @@ export function summarise(stalls: readonly DigestStall[]): DigestFacts {
   const f: DigestFacts = {
     unfinished: 0, unfinishedAmount: 0, paidAfterKemi: 0, paidAfterKemiAmount: 0, paidOnTheirOwn: 0,
     messaged: 0, wouldHaveMessaged: 0, sendFailed: 0, notReached: 0, stillOpen: 0, stillOpenAmount: 0,
-    reasons: [], currency: null,
+    reasons: [], answers: [], currency: null,
   };
   const reasons = new Map<string, number>();
+  const answers = new Map<string, number>();
   for (const s of stalls) {
     const amount = typeof s.amount === "number" && s.amount > 0 ? s.amount : 0;
     f.unfinished++;
     f.unfinishedAmount += amount;
     f.currency ??= s.currency;
     if (s.reason) reasons.set(s.reason, (reasons.get(s.reason) ?? 0) + 1);
+    if (s.answer) answers.set(s.answer, (answers.get(s.answer) ?? 0) + 1);
 
     const a = s.action;
     const contactedAt = a?.executed_at && (a.status === "succeeded" || (a.mode === "dry_run" && a.status === "skipped")) ? Date.parse(a.executed_at) : null;
@@ -75,6 +81,7 @@ export function summarise(stalls: readonly DigestStall[]): DigestFacts {
     }
   }
   f.reasons = [...reasons.entries()].sort((x, y) => y[1] - x[1]).slice(0, 3);
+  f.answers = [...answers.entries()].sort((x, y) => y[1] - x[1]);
   return f;
 }
 
@@ -103,6 +110,9 @@ export function digestEmail(p: { display_name: string }, f: DigestFacts, weekLab
     rows.push(["Still unpaid", `${f.stillOpen} (${money(f.stillOpenAmount)})`]);
     if (f.reasons.length > 0) {
       rows.push(["Why they stopped", f.reasons.map(([r, n]) => `${REASON[r] ?? r}: ${n}`).join("; ")]);
+    }
+    if (f.answers.length > 0) {
+      rows.push(["What buyers told Kemi", f.answers.map(([a, n]) => `${WHY_LABELS[a as WhyAnswer] ?? a}: ${n}`).join("; ")]);
     }
   }
   const foot = "Sent every Monday by Kemi. Counts the payments that stalled that week; a payment counts as recovered if it was paid within 72 hours of Kemi's message.";

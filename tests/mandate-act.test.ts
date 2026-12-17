@@ -259,6 +259,8 @@ describe("runAct", () => {
     assert.equal(f.sent[0].fromAddress, null);
     // Sent through the merchant's own SMTP login when it has one.
     assert.equal(f.sent[0].merchantId, "okunola");
+    // One-tap "why didn't you finish?" links, on the same origin as unsubscribe.
+    assert.match(f.sent[0].text, /Too expensive: https:\/\/opada\.example\/api\/v1\/feedback\?t=/);
     assert.ok(f.sent[0].unsubscribeUrl!.startsWith("https://opada.example/api/v1/unsubscribe?t="));
     assert.match(f.sent[0].text, /card, transfer or USSD/);
     assert.deepEqual(f.patches.map((p) => p.status), ["executing", "succeeded"]);
