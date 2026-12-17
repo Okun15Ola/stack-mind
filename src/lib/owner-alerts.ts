@@ -27,7 +27,7 @@ export function shouldAlert(outcome: string): boolean {
   return ALERTABLE.has(outcome);
 }
 
-const REASON: Record<string, string> = {
+export const REASON: Record<string, string> = {
   FORGOT: "probably forgot or got distracted",
   CARD_FAILING: "their card was declined",
   NO_FUNDS_NOW: "not enough money in the account right now",
@@ -69,7 +69,7 @@ function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
 
-function html(title: string, rows: [string, string][], foot: string): string {
+export function html(title: string, rows: [string, string][], foot: string): string {
   return [
     `<div style="max-width:520px;margin:0 auto;padding:22px;font:15px/1.5 Arial,sans-serif;color:#0F2A28">`,
     `<p style="margin:0 0 14px;font-size:17px;font-weight:bold">${esc(title)}</p>`,

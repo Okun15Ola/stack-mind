@@ -7,6 +7,7 @@ import type { ProviderSet } from "@/lib/payment-provider";
 import { reverifyStall, type ReverifyResult, type VerifiedStall } from "@/lib/reverify";
 import { cloudApiSender, consentedWhatsApp, phoneHash, whatsAppEnabled, whatsAppRemedy, type WhatsAppSender } from "@/lib/whatsapp";
 import { recoveryAlert, shouldAlert, stallAlert, type AlertNote } from "@/lib/owner-alerts";
+import { digestDue, digestEmail, summarise, type DigestStall } from "@/lib/digest";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 
 // The act stage: diagnosed stall -> Mandate lookup -> one email, or nothing.
@@ -114,6 +115,10 @@ export interface ActStore {
   // Open, in-scope stalls that stalled in [from, to] and were never alerted
   // on. Optional so test fakes can omit it.
   agedOutStalls?(merchantId: string, prefix: string, from: Date, to: Date, limit: number): Promise<ActStall[]>;
+  // Weekly digest (migration 0018). Optional so test fakes can omit them.
+  digestStalls?(merchantId: string, prefix: string, from: Date, to: Date): Promise<DigestStall[]>;
+  claimDigest?(merchantId: string, weekStart: string): Promise<boolean>;
+  releaseDigest?(merchantId: string, weekStart: string): Promise<void>;
 }
 
 export type FollowUpStall = {
@@ -207,6 +212,7 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
   for (const profile of profiles) {
     await followUp(profile);
     await alertAgedOut(profile);
+    await sendDigest(profile);
     if (!withinSendingHours(start, profile)) {
       merchants[profile.merchant_id] = "quiet_hours";
       continue;
@@ -285,6 +291,27 @@ export async function runAct(providers: ProviderSet, deps: ActDeps = {}): Promis
       text: a.text,
       html: a.html,
     });
+  }
+
+  // The weekly digest: Monday from 8am in the product's timezone, once per
+  // week (claimed in the database first, released if the send fails). Never
+  // stops the run, and carries no buyer data.
+  async function sendDigest(profile: MerchantProfile): Promise<void> {
+    if (!profile.owner_alert_email || !store.digestStalls || !store.claimDigest) return;
+    const week = digestDue(start, profile.timezone);
+    if (!week.due) return;
+    try {
+      if (!(await store.claimDigest(profile.merchant_id, week.weekStart))) return;
+      try {
+        const stalls = await store.digestStalls(profile.merchant_id, profile.reference_prefix, week.from, week.to);
+        await sendAlert(profile, digestEmail(profile, summarise(stalls), week.label));
+      } catch (err) {
+        await store.releaseDigest?.(profile.merchant_id, week.weekStart);
+        throw err;
+      }
+    } catch (err) {
+      log(`[act] weekly digest for ${profile.merchant_id} not sent (${err instanceof Error ? err.message : "unknown error"})`);
+    }
   }
 
   // Tell the owner about stalls Kemi never reached before they aged out. Runs
@@ -577,6 +604,42 @@ export function supabaseActStore(): ActStore {
       const { data, error } = await db().from("actions").select("status").eq("id", id).single<{ status: string }>();
       if (error) throw new Error(`act action status: ${error.message}`);
       return data.status;
+    },
+    async digestStalls(merchantId, prefix, from, to) {
+      const { data, error } = await db()
+        .from("stalls")
+        .select("amount, currency, status, resolved_at, diagnoses(reason, created_at), actions(mode, status, executed_at, created_at)")
+        .eq("merchant_id", merchantId)
+        .like("provider_reference", likePrefix(prefix))
+        .gte("stalled_at", from.toISOString())
+        .lt("stalled_at", to.toISOString())
+        .limit(2000);
+      if (error) throw new Error(`act digest: ${error.message}`);
+      type Row = {
+        amount: number | null; currency: string | null; status: string; resolved_at: string | null;
+        diagnoses: { reason: string; created_at: string }[] | null;
+        actions: { mode: "dry_run" | "live"; status: string; executed_at: string | null; created_at: string }[] | null;
+      };
+      const byTime = <T extends { created_at: string }>(xs: T[] | null) => [...(xs ?? [])].sort((a, b) => a.created_at.localeCompare(b.created_at));
+      return ((data ?? []) as Row[]).map((r) => ({
+        amount: r.amount,
+        currency: r.currency,
+        status: r.status,
+        resolved_at: r.resolved_at,
+        reason: byTime(r.diagnoses).at(-1)?.reason ?? null,
+        action: byTime(r.actions)[0] ?? null,
+      }));
+    },
+    async claimDigest(merchantId, weekStart) {
+      const { data, error } = await db()
+        .from("digest_sends")
+        .upsert({ merchant_id: merchantId, week_start: weekStart }, { onConflict: "merchant_id,week_start", ignoreDuplicates: true })
+        .select("merchant_id");
+      if (error) throw new Error(`act digest claim: ${error.message}`);
+      return (data ?? []).length > 0;
+    },
+    async releaseDigest(merchantId, weekStart) {
+      await db().from("digest_sends").delete().eq("merchant_id", merchantId).eq("week_start", weekStart);
     },
     async agedOutStalls(merchantId, prefix, from, to, limit) {
       const { data, error } = await db()

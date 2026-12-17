@@ -723,4 +723,21 @@ describe("owner alerts", () => {
     await runAct(NO_PROVIDERS, b.deps);
     assert.equal(toOwner(other).length, 0);
   });
+
+  it("sends the weekly digest once, on Monday morning, with no buyer in it", async () => {
+    const f = fakes({ profile: OWNER, stalls: [] });
+    const weeks = new Set<string>();
+    const { deps } = withAlerts(f, ENV, {
+      digestStalls: async () => [{ amount: 700000, currency: "NGN", status: "diagnosed", resolved_at: null, reason: "FORGOT", action: null }],
+      claimDigest: async (m: string, w: string) => (weeks.has(`${m}:${w}`) ? false : (weeks.add(`${m}:${w}`), true)),
+    });
+    const monday = { ...deps, now: () => new Date("2026-12-21T08:00:00Z") };
+    await runAct(NO_PROVIDERS, monday);
+    await runAct(NO_PROVIDERS, monday);
+    await runAct(NO_PROVIDERS, { ...deps, now: () => new Date("2026-12-22T08:00:00Z") });
+    const digests = toOwner(f).filter((e) => /this week/.test(e.subject));
+    assert.equal(digests.length, 1);
+    assert.match(digests[0].text, /Unfinished payments: 1 \(₦7,000\)/);
+    assert.ok(!digests[0].text.includes("buyer@example.com"));
+  });
 });
