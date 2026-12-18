@@ -7,16 +7,13 @@ import { supabaseAuditStore, type AuditSummary } from "@/lib/audit";
 import { connectedKeys } from "@/lib/credentials";
 import { formatAmount } from "@/lib/remedies";
 import { merchantsForUser } from "@/lib/onboarding";
+import { ProviderIcon } from "../_site/provider-icon";
 import { Banner, button, input, note, Shell } from "./shell";
 
 export const metadata = { title: "Console · Paywaken" };
 
 const PROVIDER_NAMES = { paystack: "Paystack", stripe: "Stripe", bachs: "Bachs" } as const;
-const PROVIDER_CHOICES = [
-  { id: "paystack", mark: "ps", color: "#0677A8" },
-  { id: "stripe", mark: "S", color: "#635BFF" },
-  { id: "bachs", mark: "B", color: "#C2410C" },
-] as const;
+const PROVIDER_CHOICES = [{ id: "paystack" }, { id: "stripe" }, { id: "bachs" }] as const;
 
 // Request-time reads (cookie, query) sit inside Suspense, as Cache Components
 // requires; the shell prerenders.
@@ -114,7 +111,7 @@ async function ConsoleBody({ searchParams }: Pick<PageProps<"/console">, "search
             {PROVIDER_CHOICES.map((p) => (
               <label key={p.id} className="flex cursor-pointer items-center gap-3 rounded-[14px] border-[1.5px] border-line px-4 py-3.5 font-medium has-[:checked]:border-green has-[:checked]:bg-green-soft/50 has-[:focus-visible]:outline has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-green">
                 <input type="radio" name="provider" value={p.id} required className="sr-only" />
-                <span aria-hidden="true" className="grid size-[34px] flex-none place-items-center rounded-[10px] text-[15px] font-bold text-white" style={{ background: p.color }}>{p.mark}</span>
+                <ProviderIcon />
                 {PROVIDER_NAMES[p.id]}
               </label>
             ))}
