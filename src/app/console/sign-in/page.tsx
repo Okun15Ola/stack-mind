@@ -14,7 +14,7 @@ export default function SignIn({ searchParams }: PageProps<"/console/sign-in">) 
 async function SignInBody({ searchParams }: Pick<PageProps<"/console/sign-in">, "searchParams">) {
   const q = await searchParams;
   return (
-    <Shell title="Sign in">
+    <Shell title="Sign in or create your account" intro="We’ll email you a link. No password to remember.">
       {q.sent ? <Banner kind="ok">Check your email for a sign-in link. It works once, for 15 minutes.</Banner> : null}
       {q.error === "link" ? <Banner kind="error">That link has expired or was already used. Ask for a new one.</Banner> : null}
       {q.error === "email" ? <Banner kind="error">That email address doesn&apos;t look right.</Banner> : null}
@@ -25,7 +25,7 @@ async function SignInBody({ searchParams }: Pick<PageProps<"/console/sign-in">, 
         </label>
         <button className={button} type="submit">Email me a sign-in link</button>
       </form>
-      <p className={note}>No password. New here? The same link creates your account.</p>
+      <p className={note}>Read-only from the start. Nothing reaches your customers until you switch it on.</p>
     </Shell>
   );
 }
