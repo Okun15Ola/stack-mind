@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { AbandonedBy, PaymentProvider, ProviderVerification, StallForCheck, StallRow } from "@/lib/payment-provider";
-import { storedCredential } from "@/lib/credentials";
+import { storedCredential, type ConnectCheck } from "@/lib/credentials";
 import { PAYSTACK_MERCHANT_FLAG } from "@/lib/merchant";
 
 // --- Which key, for which entrypoint -----------------------------------------
@@ -50,8 +50,13 @@ export function paystackKeyFor(
 ): string {
   const key = env.PAYSTACK_SECRET_KEY?.trim();
   if (!key) throw new PaystackKeyRefusedError(entrypoint, "PAYSTACK_SECRET_KEY is not set");
-  if (key.startsWith("sk_test_")) return key;
-  if (!key.startsWith("sk_live_")) throw new PaystackKeyRefusedError(entrypoint, "PAYSTACK_SECRET_KEY is neither a test nor a live secret key");
+  // Restricted keys (rk_, Read per resource) are treated exactly like secret
+  // keys of the same mode: a merchant connecting through the console can only
+  // give one (checkPaystackConnectKey), and the same live flags apply.
+  if (key.startsWith("sk_test_") || key.startsWith("rk_test_")) return key;
+  if (!key.startsWith("sk_live_") && !key.startsWith("rk_live_")) {
+    throw new PaystackKeyRefusedError(entrypoint, "PAYSTACK_SECRET_KEY is neither a test nor a live key");
+  }
 
   if (entrypoint === ACT_ENTRYPOINT) {
     if (env[LIVE_KEY_FLAG] !== "true") {
@@ -392,4 +397,23 @@ export async function paystackEnvFor(
   // merchant with nothing stored has no key: never borrow another's.
   if (env[PAYSTACK_MERCHANT_FLAG]?.trim() === merchantId) return env;
   return { ...env, ["PAYSTACK_SECRET_KEY"]: undefined };
+}
+
+// Connect (Phase 3b): a key a merchant pastes in the console. Only restricted
+// keys (rk_): a Paystack secret key (sk_) can refund and transfer, and
+// Paywaken never takes one from a merchant. One allowlisted GET proves it can
+// read transactions. The reason given never echoes Paystack's message.
+export async function checkPaystackConnectKey(key: string): Promise<ConnectCheck> {
+  const k = key.trim();
+  if (/^sk_(test|live)_/.test(k)) {
+    return { ok: false, why: "That's a secret key, which can move money. Create a restricted key with Read on Transactions instead." };
+  }
+  if (!/^rk_(test|live)_[A-Za-z0-9]+$/.test(k)) return { ok: false, why: "That doesn't look like a Paystack restricted key (it starts with rk_test_ or rk_live_)." };
+  try {
+    await paystackRequest(k, "GET", "/transaction", { perPage: "1" });
+    return { ok: true, live: k.startsWith("rk_live_") };
+  } catch (err) {
+    const status = err instanceof PaystackHttpError ? err.status : 0;
+    return { ok: false, why: status === 401 || status === 403 ? "Paystack didn't accept that key, or it can't read Transactions." : "Couldn't reach Paystack to check the key. Try again." };
+  }
 }

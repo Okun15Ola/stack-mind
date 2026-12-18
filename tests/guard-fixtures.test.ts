@@ -38,6 +38,7 @@ import {
   credentialViolations,
   CREDENTIALS_FILE,
   STORE_KEY_SCRIPT,
+  CONNECT_ROUTE,
   type SourceFile,
 } from "./guards";
 
@@ -428,6 +429,7 @@ describe("credentials guard: negative fixtures", () => {
       { path: CREDENTIALS_FILE, text: `const k = env.OPADA_CREDENTIALS_KEY; db.from("merchant_credentials"); decryptCredential(b, m, p, k);` },
       { path: PAYSTACK_FILE, text: `const stored = await storedCredential("paystack", merchantId, { env });` },
       { path: STORE_KEY_SCRIPT, text: `await saveCredential(provider, merchant, secret);` },
+      { path: CONNECT_ROUTE, text: `await saveCredential(provider, merchantId, key);` },
     ]), []);
   });
   for (const [label, text] of [

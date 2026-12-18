@@ -1,5 +1,5 @@
 import type { PaymentProvider, ProviderVerification, StallForCheck, StallRow } from "@/lib/payment-provider";
-import { storedCredential } from "@/lib/credentials";
+import { storedCredential, type ConnectCheck } from "@/lib/credentials";
 import { STRIPE_MERCHANT_FLAG } from "@/lib/merchant";
 
 // --- Which key, for which entrypoint -----------------------------------------
@@ -403,4 +403,20 @@ export async function stripeEnvFor(
   // merchant with nothing stored has no key: never borrow another's.
   if (env[STRIPE_MERCHANT_FLAG]?.trim() === merchantId) return env;
   return { ...env, [STRIPE_KEY_VAR]: undefined };
+}
+
+// Connect (Phase 3b): restricted keys only, as stripeKeyFor requires. One
+// allowlisted GET proves it can read Checkout Sessions.
+export async function checkStripeConnectKey(key: string): Promise<ConnectCheck> {
+  const k = key.trim();
+  if (/^sk_/.test(k)) return { ok: false, why: "That's a secret key, which can move money. Create a restricted key with Read on Checkout Sessions and PaymentIntents." };
+  if (!/^rk_(test|live)_[A-Za-z0-9]+$/.test(k)) return { ok: false, why: "That doesn't look like a Stripe restricted key (it starts with rk_test_ or rk_live_)." };
+  try {
+    await stripeRequest(k, "GET", "/v1/checkout/sessions", { limit: "1" });
+    await stripeRequest(k, "GET", "/v1/payment_intents", { limit: "1" });
+    return { ok: true, live: k.startsWith("rk_live_") };
+  } catch (err) {
+    const status = err instanceof StripeHttpError ? err.status : 0;
+    return { ok: false, why: status === 401 || status === 403 ? "Stripe didn't accept that key, or it lacks Read on Checkout Sessions and PaymentIntents." : "Couldn't reach Stripe to check the key. Try again." };
+  }
 }

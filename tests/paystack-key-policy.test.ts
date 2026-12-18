@@ -58,9 +58,11 @@ describe("live keys", () => {
     }
   });
 
-  it("refuse anything that is neither a test nor a live secret key", () => {
-    for (const key of ["pk_live_abc", "pk_test_abc", "rk_live_abc", "sk_abc", "notakey9271"]) {
-      refused("poller", { ...ok, PAYSTACK_SECRET_KEY: key }, /neither a test nor a live secret key/);
+  // Restricted keys (rk_) are accepted since Phase 3b (18 December 2026) and go
+  // through the same live checks: see tests/connect-keys.test.ts.
+  it("refuse anything that is neither a test nor a live key", () => {
+    for (const key of ["pk_live_abc", "pk_test_abc", "sk_abc", "rk_abc", "notakey9271"]) {
+      refused("poller", { ...ok, PAYSTACK_SECRET_KEY: key }, /neither a test nor a live key/);
     }
     refused("poller", { [LIVE_KEY_FLAG]: "true", [DRY_RUN_FLAG]: "true" }, /not set/);
   });
