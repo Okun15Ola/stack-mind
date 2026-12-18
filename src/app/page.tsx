@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { SiteFooter } from "./_site/footer";
+import { SiteNav } from "./_site/nav";
 
 // The public homepage. Every promise here must match docs/brief.md and what
 // the code does: read-only keys, dry-run first, re-check before every message,
@@ -8,7 +10,7 @@ const START = "/console/sign-in";
 
 const display = "font-[family-name:var(--font-display)] font-extrabold tracking-[-0.035em]";
 const sheet = "rounded-[22px] border border-line bg-white shadow-[0_1px_0_#e3e6eb,0_24px_48px_-24px_rgba(15,27,45,0.28)]";
-const cta = "inline-block rounded-full bg-green px-6 py-4 text-[17px] font-semibold text-white hover:bg-green-deep";
+const cta = "inline-block rounded-full bg-green px-5 py-4 text-[17px] font-semibold text-white hover:bg-green-deep";
 
 function Tick({ ok }: { ok: boolean }) {
   return (
@@ -53,35 +55,84 @@ const CANT = [
   "Show your customers' names or emails to the AI",
 ];
 
+const JOURNEYS = [
+  {
+    where: "At checkout",
+    title: "Payments that didn't finish",
+    body: "Declined cards, transfers that never landed, checkouts closed halfway. Kemi works out why from your provider and sends the right next step.",
+    needs: "Needs: one read-only key. No developer.",
+  },
+  {
+    where: "After sign-up",
+    title: "People who never started",
+    body: "Someone joined and went quiet. Kemi sends them the first free step, at most twice, and stops the moment they start.",
+    needs: "Needs: your app's hourly sign-up report. We help your developer add it.",
+  },
+  {
+    where: "Mid-task",
+    title: "Credits that ran out",
+    body: "A customer hit the limit in the middle of something. Kemi waits an hour in case they top up, then sends one note.",
+    needs: "Needs: the same hourly report from your app.",
+  },
+];
+
+const FAQ = [
+  {
+    q: "Will Kemi message someone who already paid?",
+    a: "No. She checks your payment provider again just before every message. If the customer paid, started or topped up in the meantime, she stops, and anything she had planned for them is cancelled.",
+  },
+  {
+    q: "Can Paywaken take money from my account?",
+    a: "No. Paystack and Stripe connect with a restricted, read-only key, and we refuse secret keys because they can move money. For Bachs you confirm the key is set to read payments only. Even then, Kemi can only reach a short list of read endpoints.",
+  },
+  {
+    q: "What does my customer receive?",
+    a: "One short email written as your business, with a link back to your checkout and a one-tap opt-out. Replies come straight to you.",
+  },
+  {
+    q: "How often can she contact someone?",
+    a: "Never more than three times about one payment, never between 8pm and 8am in their time zone, and never again after they opt out.",
+  },
+  {
+    q: "Do I need a developer?",
+    a: "Not for payments: paste a key and you're done. Sign-up and credits follow-ups need your app to send Kemi one signed report an hour, and we help your developer set it up.",
+  },
+  {
+    q: "What does the AI see about my customers?",
+    a: "Amounts, failure codes and what happened at checkout. Never names, emails or phone numbers.",
+  },
+  {
+    q: "What happens after the free audit?",
+    a: "Nothing, until you choose. You see what Kemi would have sent, then switch messages on one type at a time.",
+  },
+];
+
 export default function Home() {
   return (
-    <div className="bg-white text-ink">
-      <header className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center justify-between gap-4 px-6 py-6 sm:px-8">
-        <span className={`${display} text-[25px]`}>paywaken</span>
-        <nav aria-label="Main" className="flex flex-wrap items-center gap-6 text-[15px] font-medium">
-          <a href="#how" className="hover:text-green-deep">How it works</a>
-          <a href="#access" className="hover:text-green-deep">What Kemi can see</a>
-          <a href="#pricing" className="hover:text-green-deep">Pricing</a>
-          <Link href={START} className="hover:text-green-deep">Sign in</Link>
-        </nav>
-      </header>
+    <div className="bg-white text-ink [&_[id]]:scroll-mt-24">
+      <SiteNav />
 
       <main>
-        <section className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center gap-16 px-6 pb-24 pt-10 sm:px-8">
-          <div className="min-w-0 flex-[1_1_480px]">
-            <h1 className={`${display} text-[clamp(44px,5.6vw,76px)] leading-[0.98]`}>
+        <section className="mx-auto grid w-full max-w-[1200px] items-center gap-12 px-5 pb-20 pt-10 sm:px-8 sm:pt-14 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:gap-16 lg:pb-28 lg:pt-20">
+          <div className="min-w-0">
+            <h1 className={`${display} text-[clamp(40px,6vw,76px)] leading-[0.98]`}>
               Connect your payments. Kemi follows up with everyone who stopped.
             </h1>
-            <p className="mt-7 max-w-[520px] text-xl leading-normal text-body">
+            <p className="mt-6 max-w-[540px] text-lg leading-normal text-body sm:text-xl">
               Pick Paystack, Stripe or Bachs, paste one read-only key, and Kemi shows you what your last 30 days of unfinished payments were worth. Nothing is sent until you switch it on.
             </p>
             <div className="mt-9 flex flex-wrap items-center gap-4">
-              <Link href={START} className={cta}>Connect and see your 30 days</Link>
-              <span className="text-[15px] text-muted">Free. About 2 minutes.</span>
+              <Link href={START} className={`${cta} w-full text-center sm:w-auto`}>Connect and see your 30 days</Link>
+              <a href="#how" className="text-[15px] font-semibold underline underline-offset-4 hover:text-green-deep">See how it works</a>
             </div>
+            <ul className="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-[15px] text-body">
+              {["Free 30-day audit", "Read-only key", "Nothing sent until you say so"].map((t) => (
+                <li key={t} className="flex items-center gap-2"><Tick ok />{t}</li>
+              ))}
+            </ul>
           </div>
 
-          <div className="min-w-[280px] flex-[0_1_420px]" aria-label="Example: connecting Paystack" role="img">
+          <div className="mx-auto w-full max-w-[440px] min-w-0 lg:mx-0 lg:justify-self-end" aria-label="Example: connecting Paystack" role="img">
             <div className={`${sheet} p-7`}>
               <p className="text-sm text-muted">Step 2 of 3</p>
               <div className="mt-4 flex items-center gap-2.5">
@@ -105,20 +156,22 @@ export default function Home() {
         </section>
 
         <section className="border-y border-line">
-          <div className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center gap-x-9 gap-y-3 px-6 py-5 text-base text-body sm:px-8">
-            <span>Works with</span>
-            {PROVIDERS.map((p) => (
-              <span key={p.name} className="font-semibold text-ink">{p.name}</span>
-            ))}
-            <span className="sm:ml-auto">Already following up for PassMate and finalyear.ng</span>
+          <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-3 px-5 py-5 text-base text-body sm:flex-row sm:items-center sm:justify-between sm:px-8">
+            <p className="flex flex-wrap items-center gap-x-7 gap-y-2">
+              <span>Works with</span>
+              {PROVIDERS.map((p) => (
+                <span key={p.name} className="font-semibold text-ink">{p.name}</span>
+              ))}
+            </p>
+            <p>Already following up for PassMate and finalyear.ng</p>
           </div>
         </section>
 
-        <section id="how" className="mx-auto w-full max-w-[1200px] px-6 pt-28 sm:px-8">
+        <section id="how" className="mx-auto w-full max-w-[1200px] px-5 pt-20 sm:px-8 lg:pt-28">
           <h2 className={`${display} max-w-[760px] text-[clamp(36px,4.4vw,56px)] leading-none`}>Three taps from key to your first audit.</h2>
-          <ol className="mt-14 grid grid-cols-[repeat(auto-fit,minmax(280px,1fr))] items-start gap-7">
+          <ol className="mt-14 grid items-start gap-7 md:grid-cols-3 md:gap-5 lg:gap-7">
             <li>
-              <div className={`${sheet} min-h-[300px] p-5`}>
+              <div className={`${sheet} p-5 sm:min-h-[300px]`}>
                 <p className="text-[17px] font-semibold">Where do you take payments?</p>
                 <div className="mt-4 space-y-2.5">
                   {PROVIDERS.map((p, i) => (
@@ -134,7 +187,7 @@ export default function Home() {
               <p className="mt-1.5 text-[15px] leading-relaxed text-body">Kemi only needs the one you already use.</p>
             </li>
             <li>
-              <div className={`${sheet} min-h-[300px] p-5`}>
+              <div className={`${sheet} p-5 sm:min-h-[300px]`}>
                 <p className="text-[17px] font-semibold">Paste a read-only key</p>
                 <p className="mt-2 text-sm leading-normal text-muted">In Paystack: Settings, API keys, create a restricted key with Read on Transactions.</p>
                 <p className="mt-4 rounded-xl border-[1.5px] border-line px-4 py-3.5 text-[15px] text-muted">rk_live_…</p>
@@ -144,7 +197,7 @@ export default function Home() {
               <p className="mt-1.5 text-[15px] leading-relaxed text-body">We check it once and refuse any key that could change your account.</p>
             </li>
             <li>
-              <div className={`${sheet} min-h-[300px] p-5`}>
+              <div className={`${sheet} p-5 sm:min-h-[300px]`}>
                 <p className="text-[17px] font-semibold">Your last 30 days <span className="font-normal text-muted">(example)</span></p>
                 <p className={`${display} mt-3.5 text-[44px] leading-none`}>₦412,500</p>
                 <p className="mt-2 text-sm text-body">27 customers Kemi would have followed up with</p>
@@ -160,8 +213,22 @@ export default function Home() {
           </ol>
         </section>
 
-        <section className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center gap-16 px-6 pt-32 sm:px-8">
-          <div className="min-w-0 flex-[1_1_420px]">
+        <section id="journeys" className="mx-auto w-full max-w-[1200px] px-5 pt-20 sm:px-8 lg:pt-32">
+          <h2 className={`${display} max-w-[820px] text-[clamp(36px,4.4vw,56px)] leading-none`}>Customers stop in three places. Kemi follows up in all three.</h2>
+          <div className="mt-12 grid gap-px overflow-hidden rounded-[28px] border border-line bg-line lg:grid-cols-3">
+            {JOURNEYS.map((j) => (
+              <div key={j.title} className="flex flex-col bg-white p-7 sm:p-8">
+                <p className="text-sm font-semibold text-green-deep">{j.where}</p>
+                <h3 className={`${display} mt-3 text-[28px] leading-tight tracking-[-0.025em]`}>{j.title}</h3>
+                <p className="mb-6 mt-3 text-base leading-relaxed text-body">{j.body}</p>
+                <p className="mt-6 border-t border-line pt-5 text-sm leading-normal text-muted lg:mt-auto">{j.needs}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="mx-auto grid w-full max-w-[1200px] items-center gap-10 px-5 pt-20 sm:px-8 lg:grid-cols-2 lg:gap-16 lg:pt-32">
+          <div className="min-w-0">
             <h2 className={`${display} text-[clamp(36px,4.4vw,56px)] leading-none`}>She checks before she writes.</h2>
             <p className="mt-6 max-w-[480px] text-lg leading-relaxed text-body">
               Before every message Kemi asks your provider again. If the customer paid, started or topped up since, she stays quiet. If she can&apos;t tell why they stopped, she sends a plain reminder instead of guessing.
@@ -170,21 +237,22 @@ export default function Home() {
               Connect your app too and she follows up on sign-ups that never started and credits that ran out.
             </p>
           </div>
-          <ul className="flex min-w-0 flex-[1_1_460px] flex-col gap-3 rounded-[28px] bg-mist p-5 sm:p-7" aria-label="Example of what Kemi did today">
+          <ul className="flex min-w-0 flex-col gap-3 rounded-[28px] bg-mist p-5 sm:p-7" aria-label="Example of what Kemi did today">
             {FEED.map((f) => (
               <li key={f.time} className="flex items-start gap-3.5 rounded-2xl bg-white px-4 py-4">
                 <span className="min-w-[44px] text-sm tabular-nums text-muted">{f.time}</span>
                 <div className="min-w-0 flex-1">
                   <p className="font-semibold">{f.title}</p>
+                  <span className={`mt-1.5 inline-block rounded-full px-2.5 py-0.5 text-[13px] font-semibold sm:hidden ${f.tone}`}>{f.tag}</span>
                   <p className="mt-1 text-sm leading-normal text-body">{f.body}</p>
                 </div>
-                <span className={`whitespace-nowrap rounded-full px-2.5 py-1 text-[13px] font-semibold ${f.tone}`}>{f.tag}</span>
+                <span className={`hidden whitespace-nowrap rounded-full sm:inline px-2.5 py-1 text-[13px] font-semibold ${f.tone}`}>{f.tag}</span>
               </li>
             ))}
           </ul>
         </section>
 
-        <section id="access" className="mx-auto w-full max-w-[1200px] px-6 pt-32 sm:px-8">
+        <section id="security" className="mx-auto w-full max-w-[1200px] px-5 pt-20 sm:px-8 lg:pt-32">
           <div className="flex flex-wrap gap-12 rounded-[28px] bg-ink p-8 text-white sm:p-14">
             <div className="min-w-0 flex-[1_1_340px]">
               <h2 className={`${display} text-[clamp(34px,3.6vw,44px)] leading-[1.02]`}>What Kemi can and can&apos;t do with your account</h2>
@@ -201,7 +269,7 @@ export default function Home() {
           </div>
         </section>
 
-        <section id="pricing" className="mx-auto w-full max-w-[1200px] px-6 pt-32 sm:px-8">
+        <section id="pricing" className="mx-auto w-full max-w-[1200px] px-5 pt-20 sm:px-8 lg:pt-32">
           <h2 className={`${display} text-[clamp(36px,4.4vw,56px)] leading-none`}>Pricing</h2>
           <div className="mt-10 flex flex-wrap gap-6">
             <div className="min-w-0 flex-[1_1_340px] rounded-[22px] border border-line p-8">
@@ -217,20 +285,33 @@ export default function Home() {
           </div>
         </section>
 
-        <section className="mx-auto w-full max-w-[1200px] px-6 py-32 sm:px-8">
+        <section id="faq" className="mx-auto grid w-full max-w-[1200px] gap-10 px-5 pt-20 sm:px-8 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] lg:gap-16 lg:pt-32">
+          <div>
+            <h2 className={`${display} text-[clamp(36px,4.4vw,56px)] leading-none`}>Questions owners ask first</h2>
+            <p className="mt-5 max-w-[380px] text-base leading-relaxed text-body">Anything else, ask us after your audit. We read every reply.</p>
+          </div>
+          <div className="divide-y divide-line border-y border-line">
+            {FAQ.map((f) => (
+              <details key={f.q} className="group py-5">
+                <summary className="flex cursor-pointer list-none items-start justify-between gap-6 text-lg font-semibold [&::-webkit-details-marker]:hidden">
+                  {f.q}
+                  <span aria-hidden="true" className="mt-0.5 grid size-7 flex-none place-items-center rounded-full bg-mist text-lg leading-none transition-transform group-open:rotate-45">+</span>
+                </summary>
+                <p className="mt-3 max-w-[640px] text-base leading-relaxed text-body">{f.a}</p>
+              </details>
+            ))}
+          </div>
+        </section>
+
+        <section className="mx-auto w-full max-w-[1200px] px-5 py-20 sm:px-8 lg:py-32">
           <div className="flex flex-wrap items-center justify-between gap-7 rounded-[28px] bg-green-soft p-8 sm:p-14">
             <h2 className={`${display} max-w-[640px] text-[clamp(32px,4vw,52px)] leading-none`}>See what your last 30 days were worth.</h2>
-            <Link href={START} className="inline-block rounded-full bg-ink px-6 py-4 text-[17px] font-semibold text-white hover:bg-black">Connect your payments</Link>
+            <Link href={START} className="inline-block rounded-full bg-ink px-5 py-4 text-[17px] font-semibold text-white hover:bg-black">Connect your payments</Link>
           </div>
         </section>
       </main>
 
-      <footer className="border-t border-line">
-        <div className="mx-auto flex w-full max-w-[1200px] flex-wrap justify-between gap-4 px-6 py-8 text-sm text-muted sm:px-8">
-          <span className={`${display} text-xl text-ink`}>paywaken</span>
-          <span>Kemi starts in dry-run. Every message carries a one-tap opt-out.</span>
-        </div>
-      </footer>
+      <SiteFooter />
     </div>
   );
 }
