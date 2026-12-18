@@ -1,5 +1,5 @@
 import type { PaymentProvider, ProviderVerification, StallForCheck, StallRow } from "@/lib/payment-provider";
-import { storedCredential } from "@/lib/credentials";
+import { storedCredential, type ConnectCheck } from "@/lib/credentials";
 import { BACHS_MERCHANT_FLAG } from "@/lib/merchant";
 
 // --- Which key, for which entrypoint -----------------------------------------
@@ -431,4 +431,21 @@ export async function bachsEnvFor(
   // merchant with nothing stored has no key: never borrow another's.
   if (env[BACHS_MERCHANT_FLAG]?.trim() === merchantId) return env;
   return { ...env, [BACHS_KEY_VAR]: undefined };
+}
+
+// Connect (Phase 3b): a Bachs scoped key looks exactly like a full one, so
+// the scope can't be checked from outside. The console makes the merchant
+// confirm they set Payments → Read only; this checks the format and that the
+// key can list payments.
+export async function checkBachsConnectKey(key: string): Promise<ConnectCheck> {
+  const k = key.trim();
+  if (!/^sk_(live|sandbox)_[A-Za-z0-9_]+$/.test(k)) return { ok: false, why: "That doesn't look like a Bachs key (it starts with sk_live_ or sk_sandbox_)." };
+  const auth: BachsKey = { key: k, host: k.startsWith("sk_sandbox_") ? BACHS_SANDBOX_HOST : BACHS_LIVE_HOST };
+  try {
+    await bachsRequest(auth, "GET", "/v1/payments", { limit: "1" });
+    return { ok: true, live: k.startsWith("sk_live_") };
+  } catch (err) {
+    const status = err instanceof BachsHttpError ? err.status : 0;
+    return { ok: false, why: status === 401 || status === 403 ? "Bachs didn't accept that key, or it can't read Payments." : "Couldn't reach Bachs to check the key. Try again." };
+  }
 }

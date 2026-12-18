@@ -10,6 +10,7 @@ import { recoveryAlert, shouldAlert, stallAlert, type AlertNote } from "@/lib/ow
 import { digestDue, digestEmail, summarise, type DigestStall } from "@/lib/digest";
 import { detectIssues, type IssueFacts } from "@/lib/issues";
 import { runFailureEmail, scrubError, type RunJob } from "@/lib/run-failure";
+import { signInEmail } from "@/lib/console-auth";
 import {
   CREDITS_MAX_AGE_MS,
   CREDITS_NUDGE_AFTER_MS,
@@ -729,6 +730,13 @@ export function buyerSender(
     return { fromName: `${profile.sender_name} via ${env.OPADA_PLATFORM_NAME?.trim() || "Paywaken"}`, fromAddress: null, via: "platform" };
   }
   return { fromName: profile.sender_name, fromAddress: profile.mail_from ?? null, via: "merchant" };
+}
+
+// A console sign-in link (src/lib/console-auth.ts), through the default
+// login. The address never reaches a log.
+export async function sendSignInLink(to: string, link: string, mailer: () => Mailer = () => smtpMailer()): Promise<void> {
+  const email = signInEmail(link);
+  await mailer().send({ to, fromName: process.env.OPADA_PLATFORM_NAME?.trim() || "Paywaken", replyTo: to, ...email });
 }
 
 export function likePrefix(prefix: string): string {

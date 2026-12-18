@@ -25,6 +25,10 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 export type CredentialProvider = "paystack" | "stripe" | "bachs";
 export const CREDENTIAL_PROVIDERS: readonly CredentialProvider[] = ["paystack", "stripe", "bachs"];
 
+// The result of checking a key a merchant pastes in the console. `why` is
+// written for the merchant and never echoes the provider's message.
+export type ConnectCheck = { ok: true; live: boolean } | { ok: false; why: string };
+
 export const CREDENTIALS_KEY_VAR = "OPADA_CREDENTIALS_KEY";
 const VERSION = "v1";
 
@@ -82,6 +86,7 @@ export function decryptCredential(blob: string, merchantId: string, provider: Cr
 export interface CredentialStore {
   load(merchantId: string, provider: CredentialProvider): Promise<string | null>;
   merchants?(provider: CredentialProvider): Promise<string[]>;
+  hints?(merchantId: string): Promise<{ provider: CredentialProvider; key_hint: string; updated_at: string }[]>;
   save(row: { merchant_id: string; provider: CredentialProvider; ciphertext: string; key_hint: string }): Promise<void>;
 }
 
@@ -105,6 +110,15 @@ export function supabaseCredentialStore(): CredentialStore {
         .order("merchant_id");
       if (error) throw new CredentialError(`stored key list failed (${error.code ?? "db error"})`);
       return ((data ?? []) as { merchant_id: string }[]).map((r) => r.merchant_id);
+    },
+    async hints(merchantId) {
+      const { data, error } = await supabaseAdmin()
+        .from("merchant_credentials")
+        .select("provider, key_hint, updated_at")
+        .eq("merchant_id", merchantId)
+        .order("provider");
+      if (error) throw new CredentialError(`stored key list failed (${error.code ?? "db error"})`);
+      return (data ?? []) as { provider: CredentialProvider; key_hint: string; updated_at: string }[];
     },
     async save(row) {
       const { error } = await supabaseAdmin()
@@ -169,4 +183,10 @@ export async function connectedMerchants(
   const out = envMerchant ? [envMerchant] : [];
   for (const m of await storedMerchants(provider, deps)) if (!out.includes(m)) out.push(m);
   return out;
+}
+
+// What the console shows: which providers are connected, with the key's last
+// 4 characters. Nothing is decrypted.
+export async function connectedKeys(merchantId: string, store: CredentialStore = supabaseCredentialStore()) {
+  return (await store.hints?.(merchantId)) ?? [];
 }

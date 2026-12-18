@@ -476,6 +476,7 @@ export function whatsAppGraphViolations(files: SourceFile[]): string[] {
 
 export const CREDENTIALS_FILE = join("src", "lib", "credentials.ts");
 export const STORE_KEY_SCRIPT = join("scripts", "store-key.ts");
+export const CONNECT_ROUTE = join("src", "app", "api", "console", "connect", "route.ts");
 const PROVIDER_FILES = [PAYSTACK_FILE, STRIPE_FILE, BACHS_FILE];
 
 // Only the provider files may ask for a decrypted key, and they pass it
@@ -485,7 +486,7 @@ export function credentialViolations(files: SourceFile[]): string[] {
   const rules: { re: RegExp; allowed: string[]; what: string }[] = [
     { re: /\bstoredCredential\s*\(/, allowed: [CREDENTIALS_FILE, ...PROVIDER_FILES], what: "storedCredential() outside the provider files" },
     { re: /\bdecryptCredential\s*\(/, allowed: [CREDENTIALS_FILE], what: "decryptCredential() outside credentials.ts" },
-    { re: /\bsaveCredential\s*\(/, allowed: [CREDENTIALS_FILE, STORE_KEY_SCRIPT], what: "saveCredential() outside the store-key script" },
+    { re: /\bsaveCredential\s*\(/, allowed: [CREDENTIALS_FILE, STORE_KEY_SCRIPT, CONNECT_ROUTE], what: "saveCredential() outside the store-key script and the console's Connect route" },
     { re: /merchant_credentials/, allowed: [CREDENTIALS_FILE], what: "merchant_credentials named outside credentials.ts" },
     { re: /OPADA_CREDENTIALS_KEY/, allowed: [CREDENTIALS_FILE], what: "OPADA_CREDENTIALS_KEY named outside credentials.ts" },
   ];
