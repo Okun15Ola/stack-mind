@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Logo } from "./logo";
 
 const COLUMNS = [
   {
@@ -33,7 +34,7 @@ export function SiteFooter() {
     <footer className="bg-ink text-white">
       <div className="mx-auto grid w-full max-w-[1200px] grid-cols-2 gap-x-6 gap-y-10 px-5 pb-12 pt-16 sm:px-8 md:grid-cols-[1.4fr_repeat(3,1fr)] md:gap-12">
         <div className="col-span-2 max-w-sm md:col-span-1">
-          <Link href="/" className="font-[family-name:var(--font-display)] text-[26px] font-extrabold tracking-[-0.035em]">paywaken</Link>
+          <Logo inverse />
           <p className="mt-4 text-[15px] leading-relaxed text-night-text">
             Kemi follows up with customers who stopped halfway: at checkout, after sign-up or when their credits ran out.
           </p>

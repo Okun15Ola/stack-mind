@@ -14,7 +14,7 @@
   --color-amber-ink: #7a4d00;
   --color-night-text: #b8c2d0;
   --font-sans: var(--font-instrument), system-ui, sans-serif;
-  --font-display: var(--font-bricolage), var(--font-instrument), sans-serif;
+  --font-display: var(--font-sora), var(--font-instrument), sans-serif;
 }
 
 body {
