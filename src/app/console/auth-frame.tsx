@@ -17,7 +17,7 @@ export function AuthFrame({ children }: { children: ReactNode }) {
       <div className="flex flex-col px-5 py-6 sm:px-10 lg:px-16">
         <div className="flex items-center justify-between gap-4">
           <Logo />
-          <Link href="/" className="rounded-full px-3 py-2 text-[15px] font-medium text-body hover:bg-mist hover:text-ink">Back to site</Link>
+          <Link href="/" className="rounded-full px-3 py-2 text-[15px] font-medium text-body hover:bg-mist hover:text-ink lg:hidden">Back to site</Link>
         </div>
         <main className="mx-auto flex w-full max-w-[420px] flex-1 flex-col justify-start pb-12 pt-14 sm:pt-20 lg:justify-center lg:py-12">{children}</main>
         <p className="text-center text-sm text-muted lg:text-left">
