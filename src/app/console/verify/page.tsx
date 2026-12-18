@@ -1,10 +1,19 @@
+import { Suspense } from "react";
 import { button, note, Shell } from "../shell";
 
 export const metadata = { title: "Sign in · Paywaken" };
 
 // Opening the link only shows this button; the token is spent on POST, so an
 // email scanner that opens the link doesn't use it up.
-export default async function Verify({ searchParams }: PageProps<"/console/verify">) {
+export default function Verify({ searchParams }: PageProps<"/console/verify">) {
+  return (
+    <Suspense fallback={<Shell title="Finish signing in"><p>Loading…</p></Shell>}>
+      <VerifyBody searchParams={searchParams} />
+    </Suspense>
+  );
+}
+
+async function VerifyBody({ searchParams }: Pick<PageProps<"/console/verify">, "searchParams">) {
   const q = await searchParams;
   const token = typeof q.token === "string" ? q.token : "";
   return (

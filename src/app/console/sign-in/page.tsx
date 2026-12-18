@@ -1,8 +1,17 @@
+import { Suspense } from "react";
 import { Banner, button, input, note, Shell } from "../shell";
 
 export const metadata = { title: "Sign in · Paywaken" };
 
-export default async function SignIn({ searchParams }: PageProps<"/console/sign-in">) {
+export default function SignIn({ searchParams }: PageProps<"/console/sign-in">) {
+  return (
+    <Suspense fallback={<Shell title="Sign in"><p>Loading…</p></Shell>}>
+      <SignInBody searchParams={searchParams} />
+    </Suspense>
+  );
+}
+
+async function SignInBody({ searchParams }: Pick<PageProps<"/console/sign-in">, "searchParams">) {
   const q = await searchParams;
   return (
     <Shell title="Sign in">

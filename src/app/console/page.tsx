@@ -1,4 +1,6 @@
 import { cookies } from "next/headers";
+import { connection } from "next/server";
+import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { readSession, SESSION_COOKIE } from "@/lib/console-auth";
 import { connectedKeys } from "@/lib/credentials";
@@ -6,11 +8,21 @@ import { merchantsForUser } from "@/lib/onboarding";
 import { Banner, button, input, note, Shell } from "./shell";
 
 export const metadata = { title: "Console · Paywaken" };
-export const dynamic = "force-dynamic";
 
 const PROVIDER_NAMES = { paystack: "Paystack", stripe: "Stripe", bachs: "Bachs" } as const;
 
-export default async function Console({ searchParams }: PageProps<"/console">) {
+// Request-time reads (cookie, query) sit inside Suspense, as Cache Components
+// requires; the shell prerenders.
+export default function Console({ searchParams }: PageProps<"/console">) {
+  return (
+    <Suspense fallback={<Shell title="Paywaken"><p>Loading…</p></Shell>}>
+      <ConsoleBody searchParams={searchParams} />
+    </Suspense>
+  );
+}
+
+async function ConsoleBody({ searchParams }: Pick<PageProps<"/console">, "searchParams">) {
+  await connection();
   const userId = readSession((await cookies()).get(SESSION_COOKIE)?.value, new Date());
   if (!userId) redirect("/console/sign-in");
   const q = await searchParams;
