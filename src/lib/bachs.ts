@@ -28,7 +28,7 @@ export const BACHS_KEY_VAR = "BACHS_FINALYEAR_SECRET_KEY";
 export const BACHS_LIVE_KEY_FLAG = "BACHS_LIVE_READ_ONLY";
 const DRY_RUN_FLAG = "OPADA_DRY_RUN";
 
-export const BACHS_READ_ENTRYPOINTS = ["bachs-poller"] as const;
+export const BACHS_READ_ENTRYPOINTS = ["bachs-poller", "audit"] as const;
 export const BACHS_ACT_ENTRYPOINT = "act" as const;
 export type BachsEntrypoint = (typeof BACHS_READ_ENTRYPOINTS)[number] | typeof BACHS_ACT_ENTRYPOINT;
 

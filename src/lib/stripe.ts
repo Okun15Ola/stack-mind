@@ -28,7 +28,7 @@ export const STRIPE_KEY_VAR = "STRIPE_RESTRICTED_KEY";
 export const STRIPE_LIVE_KEY_FLAG = "STRIPE_LIVE_READ_ONLY";
 const DRY_RUN_FLAG = "OPADA_DRY_RUN";
 
-export const STRIPE_READ_ENTRYPOINTS = ["stripe-poller"] as const;
+export const STRIPE_READ_ENTRYPOINTS = ["stripe-poller", "audit"] as const;
 export const STRIPE_ACT_ENTRYPOINT = "act" as const;
 export type StripeEntrypoint = (typeof STRIPE_READ_ENTRYPOINTS)[number] | typeof STRIPE_ACT_ENTRYPOINT;
 

@@ -141,7 +141,7 @@ Whether Paystack offers a scoped, read-only route is an open question, tracked i
 
 ### Self-serve sign-up (from 18 December 2026)
 
-A merchant can now sign up on their own: they create an account, and Kemi starts them with safe default rules, **all in dry-run**. They sign in with an emailed link (no password) and connect their payment provider with a **read-only key**: Paywaken refuses Paystack and Stripe keys that can move money, and asks Bachs merchants to confirm their key is Payments → Read only, because Bachs's read-only keys look the same as full ones. Nothing reaches a buyer until the merchant has seen what Kemi would have done and switches a rule on themselves. The owner still writes the rules; Kemi never does.
+A merchant can now sign up on their own: they create an account, and Kemi starts them with safe default rules, **all in dry-run**. After connecting, they can run a **30-day audit**: Kemi reads their last month and shows how many payments went unfinished, how many paid later on their own (she'd have stayed quiet), why the rest stopped, and how many she would have messaged. It's an estimate, contacts nobody, and keeps only the totals. They sign in with an emailed link (no password) and connect their payment provider with a **read-only key**: Paywaken refuses Paystack and Stripe keys that can move money, and asks Bachs merchants to confirm their key is Payments → Read only, because Bachs's read-only keys look the same as full ones. Nothing reaches a buyer until the merchant has seen what Kemi would have done and switches a rule on themselves. The owner still writes the rules; Kemi never does.
 
 ### What this changes about what we build first
 
