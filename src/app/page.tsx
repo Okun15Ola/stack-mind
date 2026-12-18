@@ -10,7 +10,7 @@ import { SiteNav } from "./_site/nav";
 
 const START = "/console/sign-in";
 
-const display = "font-[family-name:var(--font-display)] font-extrabold tracking-[-0.035em]";
+const display = "font-[family-name:var(--font-display)] font-semibold tracking-[-0.04em]";
 const sheet = "rounded-[22px] border border-line bg-white shadow-[0_1px_0_#e3e6eb,0_24px_48px_-24px_rgba(15,27,45,0.28)]";
 const cta = "inline-block rounded-full bg-green px-5 py-4 text-[17px] font-semibold text-white hover:bg-green-deep";
 
@@ -111,48 +111,65 @@ const FAQ = [
 
 export default function Home() {
   return (
-    <div className="bg-white text-ink [&_[id]]:scroll-mt-24">
+    <div className="bg-white text-ink [&_[id]]:scroll-mt-28">
       <SiteNav />
 
       <main>
-        <section className="mx-auto grid w-full max-w-[1200px] items-center gap-12 px-5 pb-20 pt-10 sm:px-8 sm:pt-14 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:gap-16 lg:pb-28 lg:pt-20">
+        <section className="mx-auto grid w-full max-w-[1200px] items-center gap-14 px-5 pb-20 pt-8 sm:px-8 sm:pt-12 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] lg:gap-12 lg:pb-28 lg:pt-16">
           <div className="min-w-0">
-            <h1 className={`${display} text-[clamp(40px,6vw,76px)] leading-[0.98]`}>
-              Connect your payments. Kemi follows up with everyone who stopped.
+            <Link href="#watch" className="inline-flex items-center gap-2 rounded-full border border-line py-1.5 pl-1.5 pr-4 text-sm text-body hover:border-green">
+              <span className="rounded-full bg-green-soft px-2.5 py-0.5 font-semibold text-green-deep">Live</span>
+              Following up for PassMate and finalyear.ng
+            </Link>
+            <h1 className={`${display} mt-6 text-[clamp(40px,4.6vw,62px)] leading-[1.04]`}>
+              Get back the customers who stopped halfway.
             </h1>
-            <p className="mt-6 max-w-[540px] text-lg leading-normal text-body sm:text-xl">
-              Pick Paystack, Stripe or Bachs, paste one read-only key, and Kemi shows you what your last 30 days of unfinished payments were worth. Nothing is sent until you switch it on.
+            <p className="mt-6 max-w-[520px] text-lg leading-relaxed text-body sm:text-xl">
+              Connect Paystack, Stripe or Bachs with one read-only key. Kemi re-checks every unfinished payment and follows up as you, only if it&apos;s still unpaid.
             </p>
-            <div className="mt-9 flex flex-wrap items-center gap-4">
-              <Link href={START} className={`${cta} w-full text-center sm:w-auto`}>Connect and see your 30 days</Link>
-              <a href="#watch" className="text-[15px] font-semibold underline underline-offset-4 hover:text-green-deep">Watch Kemi work</a>
+            <div className="mt-9 flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
+              <Link href={START} className={`${cta} text-center`}>Get your free 30-day audit</Link>
+              <a href="#watch" className="inline-flex items-center justify-center gap-2.5 rounded-full border border-line px-6 py-4 text-[17px] font-semibold hover:border-ink">
+                <span aria-hidden="true" className="grid size-6 place-items-center rounded-full bg-ink text-white">
+                  <svg width="10" height="10" viewBox="0 0 16 16"><path d="M4 2.5v11a.8.8 0 0 0 1.2.7l9-5.5a.8.8 0 0 0 0-1.4l-9-5.5A.8.8 0 0 0 4 2.5Z" fill="currentColor" /></svg>
+                </span>
+                Watch Kemi work
+              </a>
             </div>
             <ul className="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-[15px] text-body">
-              {["Free 30-day audit", "Read-only key", "Nothing sent until you say so"].map((t) => (
+              {["Read-only key", "Nothing sent until you say so", "Set up in 2 minutes"].map((t) => (
                 <li key={t} className="flex items-center gap-2"><Tick ok />{t}</li>
               ))}
             </ul>
           </div>
 
-          <div className="mx-auto w-full max-w-[440px] min-w-0 lg:mx-0 lg:justify-self-end" aria-label="Example: connecting Paystack" role="img">
-            <div className={`${sheet} p-7`}>
-              <p className="text-sm text-muted">Step 2 of 3</p>
-              <div className="mt-4 flex items-center gap-2.5">
-                <Mark label="P" color="#0F1B2D" />
-                <span aria-hidden="true" className="text-muted">⇄</span>
-                <Mark label="ps" color="#0677A8" />
+          <div className="relative mx-auto w-full max-w-[520px] min-w-0 lg:mr-0" aria-label="Example: connecting Paystack, then a recovered payment" role="img">
+            <div className="rounded-[32px] bg-mist p-5 sm:p-8">
+              <div className={`${sheet} p-6 sm:p-7`}>
+                <div className="flex items-center justify-between">
+                  <p className="text-sm text-muted">Step 2 of 3</p>
+                  <div className="flex items-center gap-2">
+                    <Mark label="P" color="#008751" />
+                    <span aria-hidden="true" className="text-muted">⇄</span>
+                    <Mark label="ps" color="#0677A8" />
+                  </div>
+                </div>
+                <p className={`${display} mt-5 text-[24px] leading-tight tracking-[-0.03em]`}>Paywaken wants to read your Paystack payments</p>
+                <ul className="mt-5 space-y-3 text-[15px]">
+                  <li className="flex gap-3"><Tick ok />See payments and whether they finished</li>
+                  <li className="flex gap-3"><Tick ok />See why a payment failed, by code</li>
+                  <li className="flex gap-3 text-muted"><Tick ok={false} />Move money, refund or change anything</li>
+                </ul>
+                <p className="mt-6 rounded-xl border-[1.5px] border-green px-4 py-3.5 text-[15px] tracking-wide text-body">rk_live_••••••••••••••••4f2a</p>
+                <p className="mt-4 rounded-full bg-green py-3.5 text-center font-semibold text-white">Connect Paystack</p>
               </div>
-              <p className={`${display} mt-4 text-[26px] leading-tight tracking-[-0.02em]`}>Paywaken wants to read your Paystack payments</p>
-              <ul className="mt-5 space-y-3 text-[15px]">
-                <li className="flex gap-3"><Tick ok />See payments and whether they finished</li>
-                <li className="flex gap-3"><Tick ok />See why a payment failed, by code</li>
-                <li className="flex gap-3 text-muted"><Tick ok={false} />Move money, refund or change anything</li>
-                <li className="flex gap-3 text-muted"><Tick ok={false} />Message anyone without your say-so</li>
-              </ul>
-              <p className="mt-6 text-sm font-semibold">Restricted key from your Paystack dashboard</p>
-              <p className="mt-2 rounded-xl border-[1.5px] border-green px-4 py-3.5 text-[15px] tracking-wide text-body">rk_live_••••••••••••••••4f2a</p>
-              <p className="mt-5 rounded-full bg-green py-4 text-center font-semibold text-white">Connect Paystack</p>
-              <p className="mt-3.5 text-center text-[13px] text-muted">Keys that can move money are refused.</p>
+            </div>
+            <div className="absolute -bottom-6 left-2 flex items-center gap-3 rounded-2xl border border-line bg-white px-4 py-3 shadow-[0_18px_40px_-18px_rgba(15,27,45,0.35)] sm:-left-6">
+              <span aria-hidden="true" className="grid size-9 place-items-center rounded-full bg-green-soft text-green-deep">✓</span>
+              <div>
+                <p className="text-[15px] font-semibold">₦15,999 paid</p>
+                <p className="text-[13px] text-muted">2 hours after Kemi&apos;s email</p>
+              </div>
             </div>
           </div>
         </section>

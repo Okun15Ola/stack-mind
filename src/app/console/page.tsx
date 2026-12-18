@@ -89,7 +89,7 @@ async function ConsoleBody({ searchParams }: Pick<PageProps<"/console">, "search
       {auditStarted ? <Banner kind="ok">Audit started. It takes up to a minute: refresh this page to see it.</Banner> : null}
       {keys.length > 0 ? (
         <section className="space-y-3">
-          <h2 className="font-[family-name:var(--font-display)] text-xl font-extrabold tracking-[-0.02em]">Your 30-day audit</h2>
+          <h2 className="font-[family-name:var(--font-display)] text-xl font-semibold tracking-[-0.02em]">Your 30-day audit</h2>
           <p className={note}>Kemi reads your last 30 days and shows what she would have done. Nobody is contacted.</p>
           <div className="flex flex-wrap gap-2">
             {keys.map((k) => (

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Logo } from "../_site/logo";
 import type { ReactNode } from "react";
 
 // Sign-in and verify screens: the form on the left, and on wide screens a navy
@@ -15,7 +16,7 @@ export function AuthFrame({ children }: { children: ReactNode }) {
     <div className="grid min-h-full flex-1 bg-white text-ink lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]">
       <div className="flex flex-col px-5 py-6 sm:px-10 lg:px-16">
         <div className="flex items-center justify-between gap-4">
-          <Link href="/" className="font-[family-name:var(--font-display)] text-[24px] font-extrabold tracking-[-0.035em]">paywaken</Link>
+          <Logo />
           <Link href="/" className="rounded-full px-3 py-2 text-[15px] font-medium text-body hover:bg-mist hover:text-ink">Back to site</Link>
         </div>
         <main className="mx-auto flex w-full max-w-[420px] flex-1 flex-col justify-start pb-12 pt-14 sm:pt-20 lg:justify-center lg:py-12">{children}</main>
@@ -26,7 +27,7 @@ export function AuthFrame({ children }: { children: ReactNode }) {
 
       <aside aria-label="What happens next" className="hidden bg-ink px-16 py-16 text-white lg:flex lg:flex-col lg:justify-center">
         <div className="max-w-[440px]">
-          <p className="font-[family-name:var(--font-display)] text-[40px] font-extrabold leading-[1.02] tracking-[-0.035em]">
+          <p className="font-[family-name:var(--font-display)] text-[40px] font-semibold leading-[1.02] tracking-[-0.04em]">
             Two minutes from here to your first audit.
           </p>
           <ol className="mt-10 space-y-7">
@@ -49,4 +50,4 @@ export function AuthFrame({ children }: { children: ReactNode }) {
   );
 }
 
-export const authTitle = "font-[family-name:var(--font-display)] text-[34px] font-extrabold leading-[1.05] tracking-[-0.03em] sm:text-[40px]";
+export const authTitle = "font-[family-name:var(--font-display)] text-[34px] font-semibold leading-[1.05] tracking-[-0.03em] sm:text-[40px]";

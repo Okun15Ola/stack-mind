@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { Logo } from "../_site/logo";
 import type { ReactNode } from "react";
 
 // The console's frame, in the public site's look: white sheet on mist,
@@ -8,12 +8,12 @@ export function Shell({ title, intro, children }: { title: string; intro?: React
     <div className="min-h-full flex-1 bg-mist text-ink">
       <header className="border-b border-line bg-white">
         <div className="mx-auto flex w-full max-w-3xl items-center justify-between px-5 py-4">
-          <Link href="/" className="font-[family-name:var(--font-display)] text-[22px] font-extrabold tracking-[-0.035em]">paywaken</Link>
+          <Logo />
         </div>
       </header>
       <main className="mx-auto w-full max-w-xl px-5 py-10 sm:py-14">
         <div className="rounded-[22px] border border-line bg-white p-6 shadow-[0_24px_48px_-24px_rgba(15,27,45,0.22)] sm:p-8">
-          <h1 className="font-[family-name:var(--font-display)] text-[30px] font-extrabold leading-tight tracking-[-0.03em]">{title}</h1>
+          <h1 className="font-[family-name:var(--font-display)] text-[30px] font-semibold leading-tight tracking-[-0.03em]">{title}</h1>
           {intro ? <p className="mt-2 text-[15px] leading-normal text-body">{intro}</p> : null}
           <div className="mt-6 space-y-6">{children}</div>
         </div>
