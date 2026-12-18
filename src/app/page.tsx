@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { CustomerLogos } from "./_site/customers";
 import { SiteFooter } from "./_site/footer";
 import { SiteNav } from "./_site/nav";
 
@@ -155,17 +156,7 @@ export default function Home() {
           </div>
         </section>
 
-        <section className="border-y border-line">
-          <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-3 px-5 py-5 text-base text-body sm:flex-row sm:items-center sm:justify-between sm:px-8">
-            <p className="flex flex-wrap items-center gap-x-7 gap-y-2">
-              <span>Works with</span>
-              {PROVIDERS.map((p) => (
-                <span key={p.name} className="font-semibold text-ink">{p.name}</span>
-              ))}
-            </p>
-            <p>Already following up for PassMate and finalyear.ng</p>
-          </div>
-        </section>
+        <CustomerLogos />
 
         <section id="how" className="mx-auto w-full max-w-[1200px] px-5 pt-20 sm:px-8 lg:pt-28">
           <h2 className={`${display} max-w-[760px] text-[clamp(36px,4.4vw,56px)] leading-none`}>Three taps from key to your first audit.</h2>
