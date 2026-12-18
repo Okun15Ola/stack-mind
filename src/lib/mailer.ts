@@ -20,6 +20,11 @@ export type OutgoingEmail = {
   // through it, so its mail leaves from its own domain's mail server. Unset
   // (owner alerts): the default login.
   merchantId?: string;
+  // "platform": send through Paywaken's own login (OPADA_SMTP_PLATFORM_* and
+  // OPADA_MAIL_FROM_PLATFORM), always from its address: a platform server
+  // can't send as a merchant's domain, so fromAddress is ignored. Not set up:
+  // refused, never a silent fallback.
+  via?: "merchant" | "platform";
 };
 
 export interface Mailer {
@@ -52,6 +57,16 @@ function merchantLogin(merchantId: string, env: Record<string, string | undefine
   return { host, port: Number(env[`${prefix}_PORT`] || 465), user, pass, from };
 }
 
+export const PLATFORM_LOGIN = "platform";
+
+function platformLogin(env: Record<string, string | undefined>): SmtpLogin {
+  const login = merchantLogin(PLATFORM_LOGIN, env);
+  if (!login || !env.OPADA_MAIL_FROM_PLATFORM) {
+    throw new MailerNotConfiguredError("platform sending needs OPADA_SMTP_PLATFORM_HOST, _USER, _PASS and OPADA_MAIL_FROM_PLATFORM");
+  }
+  return login;
+}
+
 export function smtpMailer(env: Record<string, string | undefined> = process.env): Mailer {
   const host = env.OPADA_SMTP_HOST;
   const user = env.OPADA_SMTP_USER;
@@ -74,10 +89,11 @@ export function smtpMailer(env: Record<string, string | undefined> = process.env
 
   return {
     async send(email) {
-      const login = (email.merchantId ? merchantLogin(email.merchantId, env) : null) ?? fallback;
+      const platform = email.via === "platform";
+      const login = platform ? platformLogin(env) : ((email.merchantId ? merchantLogin(email.merchantId, env) : null) ?? fallback);
       try {
         const info = await transportFor(login).sendMail({
-          from: { name: email.fromName, address: email.fromAddress || login.from },
+          from: { name: email.fromName, address: platform ? login.from : email.fromAddress || login.from },
           to: email.to,
           replyTo: email.replyTo,
           subject: email.subject,

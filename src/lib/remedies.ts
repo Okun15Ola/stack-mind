@@ -27,6 +27,11 @@ export type MerchantProfile = {
   //   retry_note: replaces the retry email's second paragraph, which by
   //     default names card, transfer and USSD (Paystack's methods).
   mail_from?: string | null;
+  // Migration 0025: whose mail server sends this merchant's buyer emails.
+  //   own (default): the merchant's own From and, if set, its own SMTP login.
+  //   platform: Paywaken's sending domain, as "<sender_name> via Paywaken",
+  //     Reply-To the merchant. No DNS or mail setup for the merchant.
+  send_via?: "own" | "platform" | null;
   unsubscribe_base_url?: string | null;
   retry_note?: string | null;
   // WhatsApp (migration 0014): approved template names per remedy, and their

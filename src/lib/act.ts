@@ -383,8 +383,7 @@ export async function runAct(providers: ProviderSet | ProvidersFor, deps: ActDep
         try {
           await getMailer().send({
             to: email,
-            fromName: profile.sender_name,
-            fromAddress: profile.mail_from ?? null,
+            ...buyerSender(profile, env),
             replyTo: profile.reply_to,
             subject: e.subject,
             text: e.text,
@@ -663,8 +662,7 @@ export async function runAct(providers: ProviderSet | ProvidersFor, deps: ActDep
       }
       const sent = await getMailer().send({
         to: email!,
-        fromName: profile.sender_name,
-        fromAddress: profile.mail_from ?? null,
+        ...buyerSender(profile, env),
         replyTo: profile.reply_to,
         subject: email_!.subject,
         text: email_!.text,
@@ -720,6 +718,19 @@ export async function reportActFailure(
   }
 }
 
+// Who a buyer email is from. A merchant on platform sending shows as
+// "<sender name> via Paywaken" from Paywaken's address, replies going to the
+// merchant; otherwise the merchant's own name and From, as before.
+export function buyerSender(
+  profile: Pick<MerchantProfile, "sender_name" | "mail_from" | "send_via">,
+  env: Record<string, string | undefined>,
+): { fromName: string; fromAddress: string | null; via: "merchant" | "platform" } {
+  if (profile.send_via === "platform") {
+    return { fromName: `${profile.sender_name} via ${env.OPADA_PLATFORM_NAME?.trim() || "Paywaken"}`, fromAddress: null, via: "platform" };
+  }
+  return { fromName: profile.sender_name, fromAddress: profile.mail_from ?? null, via: "merchant" };
+}
+
 export function likePrefix(prefix: string): string {
   return `${prefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 }
@@ -731,7 +742,7 @@ export function supabaseActStore(): ActStore {
       const { data, error } = await db()
         .from("merchant_profile")
         .select(
-          "merchant_id, display_name, sender_name, reply_to, reference_prefix, retry_url, quiet_end_hour, quiet_start_hour, timezone, mail_from, unsubscribe_base_url, retry_note, whatsapp_template_retry_link, whatsapp_template_transfer_option, whatsapp_language, fallback_remedy, fallback_live_approved_at, owner_alert_email, activation_url, activation_task, activation_exam_label, activation_live_approved_at, credits_url, credits_offer, credits_live_approved_at",
+          "merchant_id, display_name, sender_name, reply_to, reference_prefix, retry_url, quiet_end_hour, quiet_start_hour, timezone, mail_from, send_via, unsubscribe_base_url, retry_note, whatsapp_template_retry_link, whatsapp_template_transfer_option, whatsapp_language, fallback_remedy, fallback_live_approved_at, owner_alert_email, activation_url, activation_task, activation_exam_label, activation_live_approved_at, credits_url, credits_offer, credits_live_approved_at",
         )
         .order("merchant_id", { ascending: true });
       if (error) throw new Error(`act profiles: ${error.message}`);

@@ -22,3 +22,12 @@ describe("per-merchant SMTP", () => {
     await assert.rejects(m.send({ ...email, merchantId: "finalyear" }), (e: Error) => !e.message.includes("hunter2secret") && /OPADA_SMTP_FINALYEAR/.test(e.message));
   });
 });
+
+describe("platform sending (migration 0025)", () => {
+  it("refuses when Paywaken's own login isn't set up, never falling back to another server", async () => {
+    const m = smtpMailer(DEFAULT);
+    await assert.rejects(m.send({ ...email, merchantId: "finalyear", via: "platform" }), MailerNotConfiguredError);
+    const half = smtpMailer({ ...DEFAULT, OPADA_SMTP_PLATFORM_HOST: "smtp.resend.com", OPADA_SMTP_PLATFORM_USER: "resend", OPADA_SMTP_PLATFORM_PASS: "x" });
+    await assert.rejects(half.send({ ...email, merchantId: "finalyear", via: "platform" }), /OPADA_MAIL_FROM_PLATFORM/);
+  });
+});
