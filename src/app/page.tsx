@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { CustomerLogos } from "./_site/customers";
 import { KemiFilm } from "./_site/kemi-film";
+import { Mark as BrandMark } from "./_site/logo";
+import { ProviderIcon } from "./_site/provider-icon";
 import { SiteFooter } from "./_site/footer";
 import { SiteNav } from "./_site/nav";
 
@@ -25,18 +27,11 @@ function Tick({ ok }: { ok: boolean }) {
   );
 }
 
-function Mark({ label, color }: { label: string; color: string }) {
-  return (
-    <span aria-hidden="true" className="grid size-[34px] flex-none place-items-center rounded-[10px] text-[15px] font-bold text-white" style={{ background: color }}>
-      {label}
-    </span>
-  );
-}
 
 const PROVIDERS = [
-  { name: "Paystack", mark: "ps", color: "#0677A8" },
-  { name: "Stripe", mark: "S", color: "#635BFF" },
-  { name: "Bachs", mark: "B", color: "#C2410C" },
+  { name: "Paystack" },
+  { name: "Stripe" },
+  { name: "Bachs" },
 ];
 
 const FEED = [
@@ -149,9 +144,9 @@ export default function Home() {
                 <div className="flex items-center justify-between">
                   <p className="text-sm text-muted">Step 2 of 3</p>
                   <div className="flex items-center gap-2">
-                    <Mark label="P" color="#008751" />
+                    <BrandMark size={34} />
                     <span aria-hidden="true" className="text-muted">⇄</span>
-                    <Mark label="ps" color="#0677A8" />
+                    <ProviderIcon />
                   </div>
                 </div>
                 <p className={`${display} mt-5 text-[24px] leading-tight tracking-[-0.03em]`}>Paywaken wants to read your Paystack payments</p>
@@ -193,7 +188,7 @@ export default function Home() {
                 <div className="mt-4 space-y-2.5">
                   {PROVIDERS.map((p, i) => (
                     <div key={p.name} className={`flex items-center gap-3.5 rounded-[14px] border px-4 py-3.5 font-medium ${i === 0 ? "border-green bg-green-soft/50" : "border-line"}`}>
-                      <Mark label={p.mark} color={p.color} />
+                      <ProviderIcon />
                       {p.name}
                       {i === 0 ? <span className="ml-auto"><Tick ok /></span> : null}
                     </div>
