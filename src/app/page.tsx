@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ChooseWhatKemiDoes } from "./_site/choose";
 import { CustomerLogos } from "./_site/customers";
 import { Journeys } from "./_site/journeys";
 import { KemiFilm } from "./_site/kemi-film";
@@ -44,17 +45,12 @@ const FEED = [
 
 const CAN = [
   "Read your payments and why they failed",
-  "Email a customer as you, once you switch that message on",
-  "Nudge people who signed up but never started, from your app's hourly report",
-  "Remind customers whose credits ran out mid-task",
-  "Email you when card declines spike or transfers stop landing",
-  "Send you a weekly summary of what she did",
+  "Email your customers as you, only for the messages you've switched on",
 ];
 const CANT = [
   "Move money, refund or change your account",
   "Contact anyone between 8pm and 8am, or after they opt out",
   "Show your customers' names or emails to the AI",
-  "Nudge someone more than twice after they sign up",
 ];
 
 const FAQ = [
@@ -242,10 +238,14 @@ export default function Home() {
           </ul>
         </section>
 
+        <section id="choose" className="mx-auto w-full max-w-[1200px] px-5 pt-20 sm:px-8 lg:pt-32">
+          <ChooseWhatKemiDoes />
+        </section>
+
         <section id="security" className="mx-auto w-full max-w-[1200px] px-5 pt-20 sm:px-8 lg:pt-32">
           <div className="flex flex-wrap gap-12 rounded-[28px] bg-ink p-8 text-white sm:p-14">
             <div className="min-w-0 flex-[1_1_340px]">
-              <h2 className={`${display} text-[clamp(34px,3.6vw,44px)] leading-[1.02]`}>What Kemi can and can&apos;t do with your account</h2>
+              <h2 className={`${display} text-[clamp(34px,3.6vw,44px)] leading-[1.02]`}>What Kemi can and can&apos;t touch</h2>
               <p className="mt-4 text-base leading-relaxed text-night-text">Every message and every decision not to send is logged, so you can see what went out in your name.</p>
             </div>
             <div className="min-w-0 flex-[1_1_280px]">
