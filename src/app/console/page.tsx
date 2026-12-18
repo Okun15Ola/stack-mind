@@ -12,6 +12,11 @@ import { Banner, button, input, note, Shell } from "./shell";
 export const metadata = { title: "Console · Paywaken" };
 
 const PROVIDER_NAMES = { paystack: "Paystack", stripe: "Stripe", bachs: "Bachs" } as const;
+const PROVIDER_CHOICES = [
+  { id: "paystack", mark: "ps", color: "#0677A8" },
+  { id: "stripe", mark: "S", color: "#635BFF" },
+  { id: "bachs", mark: "B", color: "#C2410C" },
+] as const;
 
 // Request-time reads (cookie, query) sit inside Suspense, as Cache Components
 // requires; the shell prerenders.
@@ -34,7 +39,7 @@ async function ConsoleBody({ searchParams }: Pick<PageProps<"/console">, "search
 
   if (!merchantId) {
     return (
-      <Shell title="Set up your business">
+      <Shell title="Set up your business" intro="Two minutes. Then connect your payments.">
         {error ? <Banner kind="error">{error}</Banner> : null}
         <p className={note}>
           Kemi starts in <strong>dry-run</strong>: she works out what she would send, and nothing reaches a customer until you switch a rule on yourself.
@@ -64,16 +69,16 @@ async function ConsoleBody({ searchParams }: Pick<PageProps<"/console">, "search
   const [keys, audits] = await Promise.all([connectedKeys(merchantId), supabaseAuditStore().latest(merchantId)]);
   const auditStarted = q.audit === "started";
   return (
-    <Shell title="Connect your payments">
+    <Shell title="Connect your payments" intro="Kemi only needs the provider you already use.">
       {error ? <Banner kind="error">{error}</Banner> : null}
       {connected ? <Banner kind="ok">{PROVIDER_NAMES[connected as keyof typeof PROVIDER_NAMES] ?? "Provider"} connected. Kemi starts reading on her next run.</Banner> : null}
 
       {keys.length > 0 ? (
-        <ul className="divide-y divide-zinc-200 rounded-md border border-zinc-200 font-mono text-sm">
+        <ul className="divide-y divide-line rounded-xl border border-line text-sm">
           {keys.map((k) => (
-            <li key={k.provider} className="flex justify-between px-3 py-2">
+            <li key={k.provider} className="flex justify-between px-4 py-3">
               <span>{PROVIDER_NAMES[k.provider]}</span>
-              <span className="text-zinc-500">key ending …{k.key_hint}</span>
+              <span className="text-muted">key ending …{k.key_hint}</span>
             </li>
           ))}
         </ul>
@@ -84,7 +89,7 @@ async function ConsoleBody({ searchParams }: Pick<PageProps<"/console">, "search
       {auditStarted ? <Banner kind="ok">Audit started. It takes up to a minute: refresh this page to see it.</Banner> : null}
       {keys.length > 0 ? (
         <section className="space-y-3">
-          <h2 className="text-lg font-semibold">Your 30-day audit</h2>
+          <h2 className="font-[family-name:var(--font-display)] text-xl font-extrabold tracking-[-0.02em]">Your 30-day audit</h2>
           <p className={note}>Kemi reads your last 30 days and shows what she would have done. Nobody is contacted.</p>
           <div className="flex flex-wrap gap-2">
             {keys.map((k) => (
@@ -103,28 +108,41 @@ async function ConsoleBody({ searchParams }: Pick<PageProps<"/console">, "search
 
       <form method="post" action="/api/console/connect" className="space-y-4" autoComplete="off">
         <input type="hidden" name="merchantId" value={merchantId} />
-        <label className="block text-sm font-medium">
-          Payment provider
-          <select className={input} name="provider" required defaultValue="">
-            <option value="" disabled>Choose…</option>
-            <option value="paystack">Paystack (restricted key, rk_…)</option>
-            <option value="stripe">Stripe (restricted key, rk_…)</option>
-            <option value="bachs">Bachs (Payments → Read key)</option>
-          </select>
-        </label>
+        <fieldset>
+          <legend className="text-sm font-semibold">Where do you take payments?</legend>
+          <div className="mt-2 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            {PROVIDER_CHOICES.map((p) => (
+              <label key={p.id} className="flex cursor-pointer items-center gap-3 rounded-[14px] border-[1.5px] border-line px-4 py-3.5 font-medium has-[:checked]:border-green has-[:checked]:bg-green-soft/50 has-[:focus-visible]:outline has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-green">
+                <input type="radio" name="provider" value={p.id} required className="sr-only" />
+                <span aria-hidden="true" className="grid size-[34px] flex-none place-items-center rounded-[10px] text-[15px] font-bold text-white" style={{ background: p.color }}>{p.mark}</span>
+                {PROVIDER_NAMES[p.id]}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <div className="rounded-2xl bg-mist p-5 text-[15px]">
+          <p className="font-semibold">Paywaken will be able to</p>
+          <ul className="mt-3 grid gap-x-5 gap-y-2.5 sm:grid-cols-2">
+            <li className="flex gap-2.5"><span aria-hidden="true" className="text-green-deep">✓</span>See payments and whether they finished</li>
+            <li className="flex gap-2.5 text-muted"><span aria-hidden="true">✕</span><span><span className="sr-only">Not: </span>Move money or refund</span></li>
+            <li className="flex gap-2.5"><span aria-hidden="true" className="text-green-deep">✓</span>See why a payment failed</li>
+            <li className="flex gap-2.5 text-muted"><span aria-hidden="true">✕</span><span><span className="sr-only">Not: </span>Message anyone without your say-so</span></li>
+          </ul>
+        </div>
         <label className="block text-sm font-medium">
           Read-only key
-          <input className={`${input} font-mono`} name="key" type="password" required autoComplete="off" spellCheck={false} />
+          <input className={`${input} tracking-wide`} name="key" type="password" required autoComplete="off" spellCheck={false} />
         </label>
         <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" name="readOnlyConfirmed" className="mt-1" />
           <span>For Bachs: I set this key to Payments → Read and nothing else.</span>
         </label>
+        <p className={note}>We check it with one read, store it encrypted and only ever show its last 4 characters.</p>
         <button className={button} type="submit">Check and connect</button>
       </form>
 
       <details className={note}>
-        <summary className="cursor-pointer font-medium text-zinc-800">How to make a read-only key</summary>
+        <summary className="cursor-pointer font-semibold text-ink">How to make a read-only key</summary>
         <ul className="mt-2 list-disc space-y-1 pl-5">
           <li>Paystack: Settings → API Keys → create a restricted key with Read on Transactions only. Paywaken never accepts a secret key (sk_), because it can move money.</li>
           <li>Stripe: Developers → API keys → Create restricted key, with Read on Checkout Sessions and PaymentIntents only.</li>
@@ -140,7 +158,7 @@ async function ConsoleBody({ searchParams }: Pick<PageProps<"/console">, "search
 function SignOut() {
   return (
     <form method="post" action="/api/console/sign-out">
-      <button type="submit" className="text-sm text-zinc-500 underline">Sign out</button>
+      <button type="submit" className="text-sm text-muted underline hover:text-ink">Sign out</button>
     </form>
   );
 }
@@ -173,13 +191,13 @@ function AuditCard({ provider, status, startedAt, summary }: { provider: string;
     ["Outside your reference prefix (ignored)", String(s.out_of_scope)],
   ];
   return (
-    <div className="rounded-md border border-zinc-200 p-4 text-sm">
-      <p className="font-mono text-xs uppercase tracking-widest text-zinc-500">{provider} · last {s.days} days · run {when}</p>
-      <dl className="mt-3 divide-y divide-zinc-100">
+    <div className="rounded-2xl border border-line p-5 text-sm">
+      <p className="text-sm text-muted">{PROVIDER_NAMES[provider as keyof typeof PROVIDER_NAMES] ?? provider}, last {s.days} days, run {when}</p>
+      <dl className="mt-3 divide-y divide-line">
         {rows.map(([k, v]) => (
           <div key={k} className="flex justify-between gap-4 py-1.5">
             <dt>{k}</dt>
-            <dd className="font-mono">{v}</dd>
+            <dd className="tabular-nums">{v}</dd>
           </div>
         ))}
       </dl>
