@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { CustomerLogos } from "./_site/customers";
+import { Journeys } from "./_site/journeys";
 import { KemiFilm } from "./_site/kemi-film";
 import { Mark as BrandMark } from "./_site/logo";
 import { ProviderIcon } from "./_site/provider-icon";
@@ -54,27 +55,6 @@ const CANT = [
   "Contact anyone between 8pm and 8am, or after they opt out",
   "Show your customers' names or emails to the AI",
   "Nudge someone more than twice after they sign up",
-];
-
-const JOURNEYS = [
-  {
-    where: "At checkout",
-    title: "Payments that didn't finish",
-    body: "Declined cards, transfers that never landed, checkouts closed halfway. Kemi works out why from your provider and sends the right next step.",
-    needs: "Needs: one read-only key. No developer.",
-  },
-  {
-    where: "After sign-up",
-    title: "People who never started",
-    body: "Someone joined and went quiet. Kemi sends them the first free step, at most twice, and stops the moment they start.",
-    needs: "Needs: your app's hourly sign-up report. We help your developer add it.",
-  },
-  {
-    where: "Mid-task",
-    title: "Credits that ran out",
-    body: "A customer hit the limit in the middle of something. Kemi waits an hour in case they top up, then sends one note.",
-    needs: "Needs: the same hourly report from your app.",
-  },
 ];
 
 const FAQ = [
@@ -230,17 +210,11 @@ export default function Home() {
         </section>
 
         <section id="journeys" className="mx-auto w-full max-w-[1200px] px-5 pt-20 sm:px-8 lg:pt-32">
-          <h2 className={`${display} max-w-[820px] text-[clamp(36px,4.4vw,56px)] leading-none`}>Customers stop in three places. Kemi follows up in all three.</h2>
-          <div className="mt-12 grid gap-px overflow-hidden rounded-[28px] border border-line bg-line lg:grid-cols-3">
-            {JOURNEYS.map((j) => (
-              <div key={j.title} className="flex flex-col bg-white p-7 sm:p-8">
-                <p className="text-sm font-semibold text-green-deep">{j.where}</p>
-                <h3 className={`${display} mt-3 text-[28px] leading-tight tracking-[-0.025em]`}>{j.title}</h3>
-                <p className="mb-6 mt-3 text-base leading-relaxed text-body">{j.body}</p>
-                <p className="mt-6 border-t border-line pt-5 text-sm leading-normal text-muted lg:mt-auto">{j.needs}</p>
-              </div>
-            ))}
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between lg:gap-12">
+            <h2 className={`${display} max-w-[760px] text-[clamp(36px,4.4vw,56px)] leading-none`}>Customers stop in three places. Kemi follows up in all three.</h2>
+            <p className="max-w-[380px] text-base leading-relaxed text-body">Payments need only a key. Sign-ups and credits need your app to report once an hour, and we help your developer set it up.</p>
           </div>
+          <Journeys />
         </section>
 
         <section className="mx-auto grid w-full max-w-[1200px] items-center gap-10 px-5 pt-20 sm:px-8 lg:grid-cols-2 lg:gap-16 lg:pt-32">
