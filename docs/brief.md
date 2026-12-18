@@ -139,6 +139,10 @@ Earlier versions of this brief called this path "anyone, in sixty seconds." It's
 
 Whether Paystack offers a scoped, read-only route is an open question, tracked in issue #22. If the answer is no, the fallback is **webhook forwarding**: the merchant keeps their webhook URL and adds a few lines to their handler that re-send each verified event to Opada. That hands over no credentials, but it needs a developer. So it breaks the ten-minute promise for exactly the merchants least able to meet it.
 
+### Self-serve sign-up (from 18 December 2026)
+
+A merchant can now sign up on their own: they create an account, and Kemi starts them with safe default rules, **all in dry-run**. Nothing reaches a buyer until the merchant has seen what Kemi would have done and switches a rule on themselves. The owner still writes the rules; Kemi never does.
+
 ### What this changes about what we build first
 
 The earlier order (snippet, then Paystack only, then the plugin "later") was upside down. Two of those three promised something the architecture can't deliver.
