@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 // The console's frame, in the public site's look: white sheet on mist,
-// navy ink, Nigerian green for the one action on each screen.
+// navy ink, green for the one action on each screen.
 export function Shell({ title, intro, children }: { title: string; intro?: ReactNode; children: ReactNode }) {
   return (
     <div className="min-h-full flex-1 bg-mist text-ink">
