@@ -14,7 +14,10 @@ export function AuthFrame({ children }: { children: ReactNode }) {
   return (
     <div className="grid min-h-full flex-1 bg-white text-ink lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]">
       <div className="flex flex-col px-5 py-6 sm:px-10 lg:px-16">
-        <Link href="/" className="font-[family-name:var(--font-display)] text-[24px] font-extrabold tracking-[-0.035em]">paywaken</Link>
+        <div className="flex items-center justify-between gap-4">
+          <Link href="/" className="font-[family-name:var(--font-display)] text-[24px] font-extrabold tracking-[-0.035em]">paywaken</Link>
+          <Link href="/" className="rounded-full px-3 py-2 text-[15px] font-medium text-body hover:bg-mist hover:text-ink">Back to site</Link>
+        </div>
         <main className="mx-auto flex w-full max-w-[420px] flex-1 flex-col justify-start pb-12 pt-14 sm:pt-20 lg:justify-center lg:py-12">{children}</main>
         <p className="text-center text-sm text-muted lg:text-left">
           Read-only from the start. Nothing reaches your customers until you switch it on.
