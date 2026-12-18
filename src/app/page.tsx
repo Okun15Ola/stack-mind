@@ -44,12 +44,16 @@ const FEED = [
 const CAN = [
   "Read your payments and why they failed",
   "Email a customer as you, once you switch that message on",
+  "Nudge people who signed up but never started, from your app's hourly report",
+  "Remind customers whose credits ran out mid-task",
+  "Email you when card declines spike or transfers stop landing",
   "Send you a weekly summary of what she did",
 ];
 const CANT = [
   "Move money, refund or change your account",
   "Contact anyone between 8pm and 8am, or after they opt out",
   "Show your customers' names or emails to the AI",
+  "Nudge someone more than twice after they sign up",
 ];
 
 const JOURNEYS = [
@@ -120,7 +124,7 @@ export default function Home() {
               Get back the customers who stopped halfway.
             </h1>
             <p className="mt-6 max-w-[520px] text-lg leading-relaxed text-body sm:text-xl">
-              Connect Paystack, Stripe or Bachs with one read-only key. Kemi re-checks every unfinished payment and follows up as you, only if it&apos;s still unpaid.
+              Kemi follows up on unfinished payments, sign-ups that never started and credits that ran out. She checks first, writes as you, and stays quiet if they&apos;ve already come back.
             </p>
             <div className="mt-9 flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
               <Link href={START} className={`${cta} text-center`}>Get your free 30-day audit</Link>
