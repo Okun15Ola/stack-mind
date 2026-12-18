@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { CustomerLogos } from "./_site/customers";
+import { KemiFilm } from "./_site/kemi-film";
 import { SiteFooter } from "./_site/footer";
 import { SiteNav } from "./_site/nav";
 
@@ -124,7 +125,7 @@ export default function Home() {
             </p>
             <div className="mt-9 flex flex-wrap items-center gap-4">
               <Link href={START} className={`${cta} w-full text-center sm:w-auto`}>Connect and see your 30 days</Link>
-              <a href="#how" className="text-[15px] font-semibold underline underline-offset-4 hover:text-green-deep">See how it works</a>
+              <a href="#watch" className="text-[15px] font-semibold underline underline-offset-4 hover:text-green-deep">Watch Kemi work</a>
             </div>
             <ul className="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-[15px] text-body">
               {["Free 30-day audit", "Read-only key", "Nothing sent until you say so"].map((t) => (
@@ -154,6 +155,14 @@ export default function Home() {
               <p className="mt-3.5 text-center text-[13px] text-muted">Keys that can move money are refused.</p>
             </div>
           </div>
+        </section>
+
+        <section id="watch" className="mx-auto w-full max-w-[1200px] px-5 pb-20 sm:px-8 lg:pb-28">
+          <div className="mb-8 flex flex-col gap-3 md:flex-row md:items-end md:justify-between md:gap-10">
+            <h2 className={`${display} max-w-[640px] text-[clamp(32px,4vw,48px)] leading-none`}>Watch Kemi work.</h2>
+            <p className="max-w-[440px] text-base leading-relaxed text-body">Everything happens behind your checkout. Your customer only ever sees one helpful email, or nothing at all.</p>
+          </div>
+          <KemiFilm />
         </section>
 
         <CustomerLogos />
