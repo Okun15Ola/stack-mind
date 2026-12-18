@@ -69,12 +69,12 @@ const CreditsScene = (
     <div className={card}>
       <div className="flex items-center justify-between text-sm">
         <span className="font-semibold">Credits left</span>
-        <span className="tabular-nums text-muted">0 of 5,000</span>
+        <span className="tabular-nums text-muted">0 left</span>
       </div>
       <div className="mt-3 h-2 overflow-hidden rounded-full bg-mist">
         <div className="h-full w-[3%] rounded-full bg-amber-ink" />
       </div>
-      <p className="mt-3 text-[13px] text-body">Stopped mid-chapter</p>
+      <p className="mt-3 text-[13px] text-body">Stopped mid-task</p>
     </div>
     <div className={`${card} ml-8 mt-3 flex items-center gap-2.5 py-3`}>
       <span className="grid size-7 place-items-center rounded-full bg-mist text-[13px] text-muted">⏱</span>
@@ -104,8 +104,8 @@ const JOURNEYS: Journey[] = [
   },
   {
     where: "Mid-task",
-    title: "Credits that ran out",
-    body: "A customer hit their limit halfway through something. Kemi gives them time to top up, then sends one note.",
+    title: "Hit their limit mid-task",
+    body: "A customer ran out of credits, quota or their plan's limit halfway through something. Kemi gives them time to top up or upgrade, then sends one note.",
     rule: "One hour's grace, then one email. Nothing if they top up.",
     needs: "Your app's hourly report",
     needsKind: "report",
