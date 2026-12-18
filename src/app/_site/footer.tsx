@@ -53,7 +53,7 @@ export function SiteFooter() {
       </div>
       <div className="border-t border-white/10">
         <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-2 px-5 py-6 text-sm text-night-text sm:flex-row sm:justify-between sm:px-8">
-          <span>© {2026} Paywaken. Made in Nigeria.</span>
+          <span>© {2026} Paywaken</span>
           <span>Read-only access. Dry-run first. One-tap opt-out on every message.</span>
         </div>
       </div>
