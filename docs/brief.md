@@ -223,7 +223,7 @@ Our poller picked up both within fifteen minutes, with the true reason preserved
 
 ## The system
 
-The agent runs in the background. The merchant installs it and does nothing else. The buyer never meets a bot.
+The agent runs in the background. The merchant installs it and does nothing else. The buyer never meets a bot. A merchant without its own sending domain can have Kemi's emails go out as "<merchant> via Paywaken" (decided 18 December 2026): the buyer still deals only with the merchant, and replies go to the merchant.
 
 **Ingest.** Every signal that money stopped moving. Paystack webhooks for failed and abandoned transactions and unpaid invoices, plus a polling sweep of the Transactions API, because charge.failed is reportedly not sent for every failure type and a webhook-only design would miss stalls. Unanswered inbound messages from the channels the merchant already uses. Quotes with no reply.
 
