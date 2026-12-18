@@ -3,7 +3,9 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { readSession, SESSION_COOKIE } from "@/lib/console-auth";
+import { supabaseAuditStore, type AuditSummary } from "@/lib/audit";
 import { connectedKeys } from "@/lib/credentials";
+import { formatAmount } from "@/lib/remedies";
 import { merchantsForUser } from "@/lib/onboarding";
 import { Banner, button, input, note, Shell } from "./shell";
 
@@ -59,7 +61,8 @@ async function ConsoleBody({ searchParams }: Pick<PageProps<"/console">, "search
     );
   }
 
-  const keys = await connectedKeys(merchantId);
+  const [keys, audits] = await Promise.all([connectedKeys(merchantId), supabaseAuditStore().latest(merchantId)]);
+  const auditStarted = q.audit === "started";
   return (
     <Shell title="Connect your payments">
       {error ? <Banner kind="error">{error}</Banner> : null}
@@ -77,6 +80,26 @@ async function ConsoleBody({ searchParams }: Pick<PageProps<"/console">, "search
       ) : (
         <p className={note}>Nothing connected yet.</p>
       )}
+
+      {auditStarted ? <Banner kind="ok">Audit started. It takes up to a minute: refresh this page to see it.</Banner> : null}
+      {keys.length > 0 ? (
+        <section className="space-y-3">
+          <h2 className="text-lg font-semibold">Your 30-day audit</h2>
+          <p className={note}>Kemi reads your last 30 days and shows what she would have done. Nobody is contacted.</p>
+          <div className="flex flex-wrap gap-2">
+            {keys.map((k) => (
+              <form key={k.provider} method="post" action="/api/console/audit">
+                <input type="hidden" name="merchantId" value={merchantId} />
+                <input type="hidden" name="provider" value={k.provider} />
+                <button className={button} type="submit">Run audit ({PROVIDER_NAMES[k.provider]})</button>
+              </form>
+            ))}
+          </div>
+          {audits.slice(0, 3).map((a) => (
+            <AuditCard key={a.id} provider={a.provider} status={a.status} startedAt={a.started_at} summary={a.summary} />
+          ))}
+        </section>
+      ) : null}
 
       <form method="post" action="/api/console/connect" className="space-y-4" autoComplete="off">
         <input type="hidden" name="merchantId" value={merchantId} />
@@ -119,5 +142,63 @@ function SignOut() {
     <form method="post" action="/api/console/sign-out">
       <button type="submit" className="text-sm text-zinc-500 underline">Sign out</button>
     </form>
+  );
+}
+
+const money = (m: Record<string, number>) =>
+  Object.entries(m)
+    .map(([c, v]) => formatAmount(v, c))
+    .filter(Boolean)
+    .join(" + ") || "₦0";
+
+const REASON_NAMES: Record<string, string> = {
+  CARD_FAILING: "Card declined",
+  NO_FUNDS_NOW: "Not enough money at the time",
+  FORGOT: "Left before finishing",
+  NO_TRUST: "Unsure about paying",
+  UNANSWERED_QUESTION: "Had a question",
+  PROVIDER_DOWN: "Payment provider problem",
+  UNCLEAR: "Not clear from the payment alone",
+};
+
+function AuditCard({ provider, status, startedAt, summary }: { provider: string; status: string; startedAt: string; summary: AuditSummary | null }) {
+  const when = new Date(startedAt).toLocaleString("en-NG", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Lagos" });
+  if (status === "running") return <p className={note}>Audit from {when}: still running…</p>;
+  if (status === "failed" || !summary) return <p className={note}>Audit from {when} didn&apos;t finish. Try running it again.</p>;
+  const s = summary;
+  const rows: [string, string][] = [
+    ["Unfinished payments", `${s.unfinished.count} · ${money(s.unfinished.amount)}`],
+    ["Paid later on their own (Kemi stays quiet)", `${s.paid_on_their_own.count} · ${money(s.paid_on_their_own.amount)}`],
+    ["Kemi would have messaged", `${s.would_message.count} · ${money(s.would_message.amount)}`],
+    ["Outside your reference prefix (ignored)", String(s.out_of_scope)],
+  ];
+  return (
+    <div className="rounded-md border border-zinc-200 p-4 text-sm">
+      <p className="font-mono text-xs uppercase tracking-widest text-zinc-500">{provider} · last {s.days} days · run {when}</p>
+      <dl className="mt-3 divide-y divide-zinc-100">
+        {rows.map(([k, v]) => (
+          <div key={k} className="flex justify-between gap-4 py-1.5">
+            <dt>{k}</dt>
+            <dd className="font-mono">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      {Object.keys(s.by_reason).length > 0 ? (
+        <p className="mt-3">
+          Why they stopped:{" "}
+          {Object.entries(s.by_reason)
+            .sort((a, b) => b[1] - a[1])
+            .map(([r, n]) => `${REASON_NAMES[r] ?? r} (${n})`)
+            .join(", ")}
+        </p>
+      ) : null}
+      {s.prefixes.length > 0 ? (
+        <p className={`${note} mt-2`}>References seen: {s.prefixes.map((p) => `${p.prefix} (${p.count})`).join(", ")}</p>
+      ) : null}
+      <p className={`${note} mt-2`}>
+        An estimate: reasons come from the payment details alone, and sending limits aren&apos;t applied.
+        {s.not_rechecked > 0 ? ` ${s.not_rechecked} payments weren't re-checked for a later payment.` : ""}
+      </p>
+    </div>
   );
 }

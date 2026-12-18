@@ -114,7 +114,7 @@ describe("section() guard: negative fixtures", () => {
 
 describe("live-key guards: negative fixtures", () => {
   it("the entrypoint list: adding the webhook, adding a name, or removing one", () => {
-    const base = ["poller", "diagnose-stall", "compare-models", "export-test-set"];
+    const base = ["poller", "diagnose-stall", "compare-models", "export-test-set", "audit"];
     assert.deepEqual(liveEntrypointViolations(base), []);
     bites(liveEntrypointViolations([...base, "webhook"]), "webhook added");
     bites(liveEntrypointViolations([...base, "send-reminders"]), "a new entrypoint added");

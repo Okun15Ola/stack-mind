@@ -144,6 +144,7 @@ export const EXPECTED_STRIPE_ALLOWLIST = [
 export const STRIPE_ENTRYPOINT_FILES: Record<string, string> = {
   [join("src", "app", "api", "cron", "poll-stripe", "route.ts")]: "stripe-poller",
   [join("src", "app", "api", "cron", "act", "route.ts")]: "act",
+  [join("src", "app", "api", "console", "audit", "route.ts")]: "audit",
 };
 
 export function stripeEntrypointViolations(files: SourceFile[]): string[] {
@@ -223,6 +224,7 @@ export const EXPECTED_BACHS_ALLOWLIST = [
 export const BACHS_ENTRYPOINT_FILES: Record<string, string> = {
   [join("src", "app", "api", "cron", "poll-bachs", "route.ts")]: "bachs-poller",
   [join("src", "app", "api", "cron", "act", "route.ts")]: "act",
+  [join("src", "app", "api", "console", "audit", "route.ts")]: "audit",
 };
 
 export function bachsEntrypointViolations(files: SourceFile[]): string[] {
@@ -274,7 +276,7 @@ export function sectionsMissingAvailability(input: Record<string, unknown>): str
 
 // --- Live Paystack key: only the named read-only entrypoints -------------------
 
-export const EXPECTED_LIVE_ENTRYPOINTS = ["poller", "diagnose-stall", "compare-models", "export-test-set"];
+export const EXPECTED_LIVE_ENTRYPOINTS = ["poller", "diagnose-stall", "compare-models", "export-test-set", "audit"];
 
 export function liveEntrypointViolations(list: readonly string[]): string[] {
   const out: string[] = [];
@@ -295,6 +297,7 @@ export const ENTRYPOINT_FILES: Record<string, string> = {
   [join("scripts", "compare-models.ts")]: "compare-models",
   [join("scripts", "export-test-set.mts")]: "export-test-set",
   [join("src", "app", "api", "cron", "act", "route.ts")]: "act",
+  [join("src", "app", "api", "console", "audit", "route.ts")]: "audit",
 };
 
 export function entrypointNamingViolations(files: SourceFile[]): string[] {

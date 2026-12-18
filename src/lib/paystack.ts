@@ -21,7 +21,10 @@ import { PAYSTACK_MERCHANT_FLAG } from "@/lib/merchant";
 // passes the key down. tests/guards.ts checks each file names itself
 // correctly. This is the only place the key is read from the environment.
 
-export const LIVE_KEY_ENTRYPOINTS = ["poller", "diagnose-stall", "compare-models", "export-test-set"] as const;
+// "audit" (Phase 3c, approved 18 December 2026): the merchant console's
+// 30-day dry-run audit. It only reads, stores nothing about buyers, and never
+// contacts anyone.
+export const LIVE_KEY_ENTRYPOINTS = ["poller", "diagnose-stall", "compare-models", "export-test-set", "audit"] as const;
 // "act" is the one entrypoint that can email buyers. Decision (Okunola,
 // 11 December 2026): Kemi runs on her own on the live account, so "act" may
 // read with a live key. It is kept OUT of LIVE_KEY_ENTRYPOINTS on purpose:
