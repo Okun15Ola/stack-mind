@@ -452,7 +452,7 @@ export async function runAct(providers: ProviderSet | ProvidersFor, deps: ActDep
         ),
       decide: (c) => creditsStep(c, start),
       render: (_c, _step, unsub) =>
-        creditsEmail({ display_name: profile.display_name, sender_name: profile.sender_name, credits_url: url, credits_offer: profile.credits_offer ?? null }, unsub),
+        creditsEmail({ display_name: profile.display_name, sender_name: profile.sender_name, credits_url: url, credits_offer: profile.credits_offer ?? null, credits_subject: profile.credits_subject, credits_message: profile.credits_message, credits_button: profile.credits_button }, unsub),
     });
   }
 
@@ -750,7 +750,7 @@ export function supabaseActStore(): ActStore {
       const { data, error } = await db()
         .from("merchant_profile")
         .select(
-          "merchant_id, display_name, sender_name, reply_to, reference_prefix, retry_url, quiet_end_hour, quiet_start_hour, timezone, mail_from, send_via, unsubscribe_base_url, retry_note, whatsapp_template_retry_link, whatsapp_template_transfer_option, whatsapp_language, fallback_remedy, fallback_live_approved_at, owner_alert_email, activation_url, activation_task, activation_exam_label, activation_live_approved_at, credits_url, credits_offer, credits_live_approved_at",
+          "merchant_id, display_name, sender_name, reply_to, reference_prefix, retry_url, quiet_end_hour, quiet_start_hour, timezone, mail_from, send_via, unsubscribe_base_url, retry_note, whatsapp_template_retry_link, whatsapp_template_transfer_option, whatsapp_language, fallback_remedy, fallback_live_approved_at, owner_alert_email, activation_url, activation_task, activation_exam_label, activation_live_approved_at, credits_url, credits_offer, credits_live_approved_at, credits_subject, credits_message, credits_button",
         )
         .order("merchant_id", { ascending: true });
       if (error) throw new Error(`act profiles: ${error.message}`);

@@ -154,16 +154,25 @@ export function creditsStep(c: JourneyCandidate, now: Date): StepDecision {
   return c.sends.length > 0 ? { step: null, why: "done" } : { step: 1 };
 }
 
+// The wording is the merchant's own when set (migration 0029: credits_subject,
+// credits_message with paragraphs split by a blank line, credits_button);
+// otherwise finalyear.ng's, which this email was first written for.
 export function creditsEmail(
-  p: { display_name: string; sender_name: string; credits_url: string; credits_offer: string | null },
+  p: {
+    display_name: string; sender_name: string; credits_url: string; credits_offer: string | null;
+    credits_subject?: string | null; credits_message?: string | null; credits_button?: string | null;
+  },
   unsubscribeUrl: string,
 ): { subject: string; text: string; html: string } {
-  const subject = "Your next chapter is waiting";
-  const lines = [
-    `You asked ${p.display_name} to write your next chapter, but there weren't enough words left in your balance, so it didn't start.`,
-    p.credits_offer ? `Top up (${p.credits_offer}) and pick up exactly where you left off. Nothing in your project is lost.` : "Top up and pick up exactly where you left off. Nothing in your project is lost.",
-  ];
-  const button = "Top up and continue";
+  const own = p.credits_message?.trim();
+  const subject = p.credits_subject?.trim() || "Your next chapter is waiting";
+  const lines = own
+    ? own.split(/\n\s*\n/).map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean)
+    : [
+        `You asked ${p.display_name} to write your next chapter, but there weren't enough words left in your balance, so it didn't start.`,
+        p.credits_offer ? `Top up (${p.credits_offer}) and pick up exactly where you left off. Nothing in your project is lost.` : "Top up and pick up exactly where you left off. Nothing in your project is lost.",
+      ];
+  const button = p.credits_button?.trim() || "Top up and continue";
   const stop = "Don't want these emails? Unsubscribe";
   const text = ["Hi,", "", ...lines.flatMap((l) => [l, ""]), `${button}: ${p.credits_url}`, "", p.sender_name, "", `${stop}: ${unsubscribeUrl}`].join("\n");
   const para = (s: string) => `<p style="margin:0 0 14px;font:15px/1.55 Arial,sans-serif;color:#0F2A28">${esc(s)}</p>`;
