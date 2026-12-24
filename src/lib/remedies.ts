@@ -53,6 +53,10 @@ export type MerchantProfile = {
   credits_url?: string | null;
   credits_offer?: string | null;
   credits_live_approved_at?: string | null;
+  // Migration 0029: the out-of-credits email in the merchant's own words. Null: finalyear.ng's.
+  credits_subject?: string | null;
+  credits_message?: string | null;
+  credits_button?: string | null;
 };
 
 export type RemedyEmail = {

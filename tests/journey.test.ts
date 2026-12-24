@@ -202,6 +202,25 @@ describe("out of credits", () => {
     assert.match(e.text, /Top up \(10,000 words for ₦3,999\) and pick up exactly where you left off\. Nothing in your project is lost\./);
     assert.match(e.text, /Top up and continue: https:\/\/finalyear\.ng\/billing/);
   });
+
+  it("uses the merchant's own subject, message and button when set (PassMate)", () => {
+    const e = creditsEmail({
+      display_name: "PassMate", sender_name: "PassMate", credits_url: "https://passmate.ng/app/plans", credits_offer: null,
+      credits_subject: "Unlock the rest of PassMate",
+      credits_message: "You tried a part of PassMate that needs the Student plan.\n\nIt's ₦7,000 for 6 months, or ₦2,000 for a month.",
+      credits_button: "Get the Student plan",
+    }, "https://passmate.ng/u");
+    assert.equal(e.subject, "Unlock the rest of PassMate");
+    assert.match(e.text, /^Hi,\n\nYou tried a part of PassMate that needs the Student plan\.\n\nIt's ₦7,000 for 6 months, or ₦2,000 for a month\.\n\nGet the Student plan: https:\/\/passmate\.ng\/app\/plans/);
+    assert.doesNotMatch(e.text, /chapter|words|Top up/);
+    assert.match(e.html, /Get the Student plan<\/a>/);
+  });
+
+  it("keeps finalyear.ng's wording when the merchant's own is blank", () => {
+    const e = creditsEmail({ display_name: "finalyear.ng", sender_name: "finalyear.ng", credits_url: "https://finalyear.ng/billing", credits_offer: null, credits_subject: " ", credits_message: "", credits_button: null }, "https://finalyear.ng/u");
+    assert.equal(e.subject, "Your next chapter is waiting");
+    assert.match(e.text, /Top up and continue:/);
+  });
 });
 
 describe("runAct: out-of-credits nudges", () => {
