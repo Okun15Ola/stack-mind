@@ -18,6 +18,7 @@ const store: JourneyStore = {
       signed_up_at: c.signed_up_at,
       occurred_at: c.occurred_at,
       exam_date: c.exam_date,
+      offer: c.offer ?? null,
       last_reported_at: now.toISOString(),
     }));
     const { error } = await supabaseAdmin().from("journey_candidates").upsert(rows, { onConflict: "merchant_id,kind,subject_ref" });

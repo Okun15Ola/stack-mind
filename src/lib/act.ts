@@ -20,6 +20,7 @@ import {
   activationEmail,
   creditsEmail,
   creditsStep,
+  creditsWording,
   nextStep,
   type JourneyCandidate,
   type JourneyKind,
@@ -450,9 +451,12 @@ export async function runAct(providers: ProviderSet | ProvidersFor, deps: ActDep
           new Date(start.getTime() - CREDITS_NUDGE_AFTER_MS),
           MAX_ACTIVATIONS_PER_RUN,
         ),
-      decide: (c) => creditsStep(c, start),
-      render: (_c, _step, unsub) =>
-        creditsEmail({ display_name: profile.display_name, sender_name: profile.sender_name, credits_url: url, credits_offer: profile.credits_offer ?? null, credits_subject: profile.credits_subject, credits_message: profile.credits_message, credits_button: profile.credits_button }, unsub),
+      // A candidate on an offer with no complete wording is never emailed.
+      decide: (c) => (creditsWording(profile, c.offer) ? creditsStep(c, start) : { step: null, why: "no_wording" }),
+      render: (c, _step, unsub) => {
+        const w = creditsWording(profile, c.offer)!;
+        return creditsEmail({ display_name: profile.display_name, sender_name: profile.sender_name, credits_url: w.url, credits_offer: c.offer ? null : profile.credits_offer ?? null, credits_subject: w.subject, credits_message: w.message, credits_button: w.button }, unsub);
+      },
     });
   }
 
@@ -750,7 +754,7 @@ export function supabaseActStore(): ActStore {
       const { data, error } = await db()
         .from("merchant_profile")
         .select(
-          "merchant_id, display_name, sender_name, reply_to, reference_prefix, retry_url, quiet_end_hour, quiet_start_hour, timezone, mail_from, send_via, unsubscribe_base_url, retry_note, whatsapp_template_retry_link, whatsapp_template_transfer_option, whatsapp_language, fallback_remedy, fallback_live_approved_at, owner_alert_email, activation_url, activation_task, activation_exam_label, activation_live_approved_at, credits_url, credits_offer, credits_live_approved_at, credits_subject, credits_message, credits_button",
+          "merchant_id, display_name, sender_name, reply_to, reference_prefix, retry_url, quiet_end_hour, quiet_start_hour, timezone, mail_from, send_via, unsubscribe_base_url, retry_note, whatsapp_template_retry_link, whatsapp_template_transfer_option, whatsapp_language, fallback_remedy, fallback_live_approved_at, owner_alert_email, activation_url, activation_task, activation_exam_label, activation_live_approved_at, credits_url, credits_offer, credits_live_approved_at, credits_subject, credits_message, credits_button, credits_offers",
         )
         .order("merchant_id", { ascending: true });
       if (error) throw new Error(`act profiles: ${error.message}`);
@@ -876,7 +880,7 @@ export function supabaseActStore(): ActStore {
     async creditsCandidates(merchantId, freshSince, occurredFrom, occurredTo, limit) {
       const { data, error } = await db()
         .from("journey_candidates")
-        .select("id, merchant_id, subject_ref, email, signed_up_at, occurred_at, exam_date, last_reported_at, sends:journey_sends(step, status, created_at)")
+        .select("id, merchant_id, subject_ref, email, signed_up_at, occurred_at, exam_date, offer, last_reported_at, sends:journey_sends(step, status, created_at)")
         .eq("merchant_id", merchantId)
         .eq("kind", "credits_ran_out")
         .gte("last_reported_at", freshSince.toISOString())

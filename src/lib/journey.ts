@@ -31,13 +31,19 @@ export const MAX_JOURNEY_BODY_BYTES = 256 * 1024;
 // activation: signed_up_at is required. credits_ran_out: occurred_at (when
 // they hit the wall) is required, and subject_ref names the episode (e.g. the
 // merchant's failed run id), so a later episode is a new candidate.
+// offer (credits_ran_out only, optional) names which of the merchant's own
+// offers they hit, e.g. PassMate's "nclex" next to its Student plan, so Kemi
+// uses that offer's wording (merchant_profile.credits_offers, migration 0030).
 export type ReportedCandidate = {
   subject_ref: string;
   email: string;
   signed_up_at: string | null;
   occurred_at: string | null;
   exam_date: string | null;
+  offer?: string | null;
 };
+
+const OFFER = /^[a-z][a-z0-9_]{0,31}$/;
 
 export type JourneyReport = { kind: JourneyKind; candidates: ReportedCandidate[] };
 
@@ -78,7 +84,9 @@ export function parseJourneyReport(raw: string): { ok: true; report: JourneyRepo
   for (const c of b.candidates) {
     if (!c || typeof c !== "object" || Array.isArray(c)) return { ok: false, error: "bad_candidate" };
     const r = c as Record<string, unknown>;
-    if (Object.keys(r).some((k) => !["subject_ref", "email", "signed_up_at", "occurred_at", "exam_date"].includes(k))) return { ok: false, error: "unknown_field" };
+    if (Object.keys(r).some((k) => !["subject_ref", "email", "signed_up_at", "occurred_at", "exam_date", "offer"].includes(k))) return { ok: false, error: "unknown_field" };
+    const offer = r.offer === undefined || r.offer === null ? null : r.offer;
+    if (offer !== null && (kind !== "credits_ran_out" || typeof offer !== "string" || !OFFER.test(offer))) return { ok: false, error: "bad_candidate" };
     const email = typeof r.email === "string" ? r.email.trim().toLowerCase() : "";
     const signed = time(r.signed_up_at);
     const occurred = time(r.occurred_at);
@@ -89,7 +97,7 @@ export function parseJourneyReport(raw: string): { ok: true; report: JourneyRepo
     if (kind === "activation" && !signed) return { ok: false, error: "bad_candidate" };
     if (kind === "credits_ran_out" && !occurred) return { ok: false, error: "bad_candidate" };
     if (exam !== null && (typeof exam !== "string" || !DATE.test(exam) || !Number.isFinite(Date.parse(exam)))) return { ok: false, error: "bad_candidate" };
-    out.push({ subject_ref: r.subject_ref, email, signed_up_at: signed, occurred_at: occurred, exam_date: exam as string | null });
+    out.push({ subject_ref: r.subject_ref, email, signed_up_at: signed, occurred_at: occurred, exam_date: exam as string | null, offer: offer as string | null });
   }
   return { ok: true, report: { kind: b.kind as JourneyKind, candidates: out } };
 }
@@ -113,11 +121,12 @@ export type JourneyCandidate = {
   signed_up_at: string | null;
   occurred_at?: string | null;
   exam_date: string | null;
+  offer?: string | null;
   last_reported_at: string;
   sends: { step: number; status: string; created_at: string }[];
 };
 
-export type StepDecision = { step: 1 | 2 } | { step: null; why: "stale" | "too_soon" | "too_old" | "done" | "waiting" };
+export type StepDecision = { step: 1 | 2 } | { step: null; why: "stale" | "too_soon" | "too_old" | "done" | "waiting" | "no_wording" };
 
 export function nextStep(c: JourneyCandidate, now: Date): StepDecision {
   const t = now.getTime();
@@ -152,6 +161,30 @@ export function creditsStep(c: JourneyCandidate, now: Date): StepDecision {
   if (age < CREDITS_NUDGE_AFTER_MS) return { step: null, why: "too_soon" };
   if (age > CREDITS_MAX_AGE_MS) return { step: null, why: "too_old" };
   return c.sends.length > 0 ? { step: null, why: "done" } : { step: 1 };
+}
+
+export type CreditsWording = { url: string; subject: string | null; message: string | null; button: string | null };
+
+/**
+ * The wording and link for an out-of-credits email. No offer: the merchant's
+ * default (credits_url and 0029's fields). An offer: its entry in
+ * credits_offers, used only if every field is there and sane; otherwise null
+ * and nobody on that offer is emailed, rather than sent another offer's words.
+ */
+export function creditsWording(
+  p: { credits_url?: string | null; credits_subject?: string | null; credits_message?: string | null; credits_button?: string | null; credits_offers?: unknown },
+  offer: string | null | undefined,
+): CreditsWording | null {
+  if (!offer) return p.credits_url ? { url: p.credits_url, subject: p.credits_subject ?? null, message: p.credits_message ?? null, button: p.credits_button ?? null } : null;
+  const all = p.credits_offers;
+  if (!all || typeof all !== "object" || Array.isArray(all)) return null;
+  const o = (all as Record<string, unknown>)[offer];
+  if (!o || typeof o !== "object" || Array.isArray(o)) return null;
+  const { url, subject, message, button } = o as Record<string, unknown>;
+  const text = (v: unknown, min: number, max: number) => typeof v === "string" && v.trim().length >= min && v.trim().length <= max;
+  if (typeof url !== "string" || !/^https:\/\/[^\s]+$/.test(url) || url.length > 500) return null;
+  if (!text(subject, 3, 120) || !text(message, 20, 1200) || !text(button, 2, 40)) return null;
+  return { url, subject: subject as string, message: message as string, button: button as string };
 }
 
 // The wording is the merchant's own when set (migration 0029: credits_subject,

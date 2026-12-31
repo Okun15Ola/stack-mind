@@ -12,6 +12,7 @@ import {
   activationEmail,
   creditsEmail,
   creditsStep,
+  creditsWording,
   handleJourneyReport,
   nextStep,
   parseJourneyReport,
@@ -189,6 +190,31 @@ describe("out of credits", () => {
     assert.equal(parseJourneyReport(JSON.stringify({ kind: "activation", candidates: [ok] })).ok, false);
     assert.equal(parseJourneyReport(JSON.stringify({ kind: "credits_ran_out", candidates: [{ ...ok, occurred_at: "yesterday" }] })).ok, false);
   });
+  it("the report: an optional offer slug, only on out-of-credits candidates", () => {
+    const ok = { subject_ref: "paywall_abcdefgh", email: "s@example.com", occurred_at: "2026-12-17T08:00:00Z" };
+    const parsed = parseJourneyReport(JSON.stringify({ kind: "credits_ran_out", candidates: [{ ...ok, offer: "nclex" }] }));
+    assert.ok(parsed.ok && parsed.report.candidates[0].offer === "nclex");
+    assert.ok(parseJourneyReport(JSON.stringify({ kind: "credits_ran_out", candidates: [{ ...ok, offer: null }] })).ok);
+    for (const bad of ["NCLEX", "1nclex", "nclex prep", "", "x".repeat(33), 7, { a: 1 }]) {
+      assert.equal(parseJourneyReport(JSON.stringify({ kind: "credits_ran_out", candidates: [{ ...ok, offer: bad }] })).ok, false, `offer ${JSON.stringify(bad)}`);
+    }
+    const signup = { subject_ref: "signup_abcdefgh", email: "s@example.com", signed_up_at: "2026-12-17T08:00:00Z", offer: "nclex" };
+    assert.equal(parseJourneyReport(JSON.stringify({ kind: "activation", candidates: [signup] })).ok, false);
+  });
+  it("wording per offer: complete entries only, never another offer's words", () => {
+    const nclex = { url: "https://passmate.ng/app/plans?product=nclex_3m", subject: "Finish your NCLEX prep", message: "You've used your 20 free NCLEX questions.", button: "Get NCLEX prep" };
+    const p = { credits_url: "https://passmate.ng/app/plans", credits_subject: "Unlock PassMate", credits_message: null, credits_button: null, credits_offers: { nclex } };
+    assert.deepEqual(creditsWording(p, null), { url: "https://passmate.ng/app/plans", subject: "Unlock PassMate", message: null, button: null });
+    assert.deepEqual(creditsWording(p, "nclex"), nclex);
+    assert.equal(creditsWording(p, "other"), null);
+    assert.equal(creditsWording({ ...p, credits_offers: null }, "nclex"), null);
+    assert.equal(creditsWording({ ...p, credits_offers: [nclex] }, "nclex"), null);
+    assert.equal(creditsWording({ ...p, credits_offers: { nclex: { ...nclex, url: "http://passmate.ng" } } }, "nclex"), null);
+    assert.equal(creditsWording({ ...p, credits_offers: { nclex: { ...nclex, url: "javascript:alert(1)" } } }, "nclex"), null);
+    assert.equal(creditsWording({ ...p, credits_offers: { nclex: { ...nclex, message: "short" } } }, "nclex"), null);
+    assert.equal(creditsWording({ ...p, credits_offers: { nclex: { ...nclex, button: undefined } } }, "nclex"), null);
+    assert.equal(creditsWording({ ...p, credits_url: null }, null), null);
+  });
   it("one email, an hour after hitting the wall, within 3 days, while still reported", () => {
     assert.deepEqual(creditsStep(wall(), NOW), { step: 1 });
     assert.deepEqual(creditsStep(wall({ occurred_at: hoursAgo(0.5) }), NOW), { step: null, why: "too_soon" });
@@ -230,14 +256,14 @@ describe("runAct: out-of-credits nudges", () => {
     retry_url: "https://finalyear.ng/billing", quiet_end_hour: 8, quiet_start_hour: 20, timezone: "Africa/Lagos",
     credits_url: "https://finalyear.ng/billing", credits_offer: "10,000 words for ₦3,999",
   };
-  function run(profile: MerchantProfile, recent = 0) {
+  function run(profile: MerchantProfile, recent = 0, over: Partial<JourneyCandidate> = {}) {
     const sent: OutgoingEmail[] = [];
     const claims: { mode: string }[] = [];
     const store: ActStore = {
       loadProfiles: async () => [profile], loadRules: async () => [], candidateStalls: async () => [], loadDiagnosis: async () => null,
       isSuppressed: async () => false, recentContacts: async () => recent, hasAction: async () => false, insertAction: async () => "a",
       actionStatus: async () => "pending", markAction: async () => {},
-      creditsCandidates: async () => [cand({ merchant_id: "finalyear", signed_up_at: null, occurred_at: hoursAgo(2) })],
+      creditsCandidates: async () => [cand({ merchant_id: "finalyear", signed_up_at: null, occurred_at: hoursAgo(2), ...over })],
       claimJourneySend: async (row) => (claims.push({ mode: row.mode }), "s1"),
       markJourneySend: async () => {},
     };
@@ -258,5 +284,21 @@ describe("runAct: out-of-credits nudges", () => {
     const capped = run({ ...PROFILE, credits_live_approved_at: "2026-12-17T09:00:00Z" }, 1);
     await capped.go();
     assert.equal(capped.claims.length, 0);
+  });
+  it("an offer candidate gets that offer's link and words", async () => {
+    const offers = { nclex: { url: "https://finalyear.ng/nclex", subject: "Finish your NCLEX prep", message: "You've used your 20 free NCLEX questions.", button: "Get NCLEX prep" } };
+    const live = run({ ...PROFILE, credits_live_approved_at: "2026-12-17T09:00:00Z", credits_offers: offers }, 0, { offer: "nclex" });
+    await live.go();
+    assert.equal(live.sent[0].subject, "Finish your NCLEX prep");
+    assert.match(live.sent[0].text, /Get NCLEX prep: https:\/\/finalyear\.ng\/nclex/);
+    assert.doesNotMatch(live.sent[0].text, /chapter|words for/);
+  });
+  it("an offer with no wording is never emailed, not even in dry-run", async () => {
+    for (const profile of [PROFILE, { ...PROFILE, credits_live_approved_at: "2026-12-17T09:00:00Z", credits_offers: { other: {} } }]) {
+      const r = run(profile, 0, { offer: "nclex" });
+      await r.go();
+      assert.equal(r.claims.length, 0);
+      assert.equal(r.sent.length, 0);
+    }
   });
 });

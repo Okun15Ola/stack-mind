@@ -57,6 +57,9 @@ export type MerchantProfile = {
   credits_subject?: string | null;
   credits_message?: string | null;
   credits_button?: string | null;
+  // Migration 0030: wording per offer, keyed by the offer a merchant reports
+  // with a candidate: { "<offer>": { url, subject, message, button } }.
+  credits_offers?: unknown;
 };
 
 export type RemedyEmail = {
